@@ -1,0 +1,6 @@
+# 板端备份目录（体积大，不纳入仓库）
+开发板/
+
+# 从板子拉下来的临时测试图片
+/round_*_analyze.jpg
+/test_camera_*.jpg

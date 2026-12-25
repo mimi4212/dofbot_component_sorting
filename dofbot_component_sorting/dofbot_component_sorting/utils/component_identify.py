@@ -41,21 +41,41 @@ class ComponentIdentify:
         pred, names, drawed_res = infer_image(img, self.model, self.labels_dict, self.cfg)
         #解析坐标和尺寸
         components = []
-        if len(pred) > 0:
-            for det in pred:
-                # det格式：[x1, y1, x2, y2, conf, class_id]
-                x1, y1, x2, y2, conf, cls_id = det
-                if conf < self.cfg["conf_thres"]:
-                    continue
-                # 计算中心点
-                cx = int((x1 + x2) / 2)
-                cy = int((y1 + y2) / 2)
-                # 计算宽高（像素）
-                w = abs(x2 - x1)
-                h = abs(y2 - y1)
-                # 转换为机械臂坐标（和原来一样）
-                x = round(((cx - 320) / 4000), 5)
-                y = round(((480 - cy) / 3000) * 0.8 + 0.19, 5)
-                # 存入列表
-                components.append((names[int(cls_id)], x, y, w, h,cx,cy))
+        # 按置信度从高到低处理，并做跨类别重叠去重（同一元件被识别成两个类别时只保留置信度高的）
+        dets = sorted(
+            [d for d in pred if d[4] >= self.cfg["conf_thres"]],
+            key=lambda d: float(d[4]),
+            reverse=True,
+        )
+        kept_boxes = []
+        for det in dets:
+            # det格式：[x1, y1, x2, y2, conf, class_id]
+            x1, y1, x2, y2, conf, cls_id = det
+            # 与已保留的框比较 IoU，重叠过大视为同一元件，跳过
+            duplicate = False
+            for kx1, ky1, kx2, ky2 in kept_boxes:
+                ix1, iy1 = max(x1, kx1), max(y1, ky1)
+                ix2, iy2 = min(x2, kx2), min(y2, ky2)
+                inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+                area1 = max(0.0, (x2 - x1) * (y2 - y1))
+                area2 = max(0.0, (kx2 - kx1) * (ky2 - ky1))
+                union = area1 + area2 - inter
+                if union > 0 and inter / union > 0.6:
+                    duplicate = True
+                    break
+            if duplicate:
+                print(f"⚠️ 跳过重叠的重复检测：{names[int(cls_id)]} ({float(conf):.2f})")
+                continue
+            kept_boxes.append((x1, y1, x2, y2))
+            # 计算中心点
+            cx = int((x1 + x2) / 2)
+            cy = int((y1 + y2) / 2)
+            # 计算宽高（像素）
+            w = abs(x2 - x1)
+            h = abs(y2 - y1)
+            # 转换为机械臂坐标（和原来一样）
+            x = round(((cx - 320) / 4000), 5)
+            y = round(((480 - cy) / 3000) * 0.8 + 0.19, 5)
+            # 存入列表
+            components.append((names[int(cls_id)], x, y, w, h, cx, cy))
         return drawed_res, components
