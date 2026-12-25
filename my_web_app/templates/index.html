@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>电子元件智能分拣系统</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { background: #2c3e50; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 20px; }
+        .container { max-width: 1400px; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 20px; justify-content: center; }
+        
+        .image-panel { flex: 2; min-width: 640px; background: #000; border-radius: 16px; overflow: hidden; box-shadow: 0 10px 25px rgba(0,0,0,0.3); }
+        .image-panel h3 { background: #1abc9c; color: white; padding: 12px; text-align: center; }
+        .image-panel img { width: 100%; display: block; background: #111; }
+        
+        .control-panel { flex: 1; min-width: 350px; display: flex; flex-direction: column; gap: 20px; }
+        
+        /* 分拣控制面板（无滚动条） */
+        .sorting-control-panel { 
+            background: #ecf0f1; 
+            border-radius: 16px; 
+            overflow: hidden; 
+            display: flex; 
+            flex-direction: column; 
+        }
+        .sorting-control-panel h3 { background: #3498db; color: white; padding: 12px; text-align: center; }
+        .sorting-controls { padding: 20px; display: flex; gap: 10px; }
+        
+        /* 运行日志面板（仅内容区带滚动条） */
+        .log-panel {
+            background: #ecf0f1;
+            border-radius: 16px;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+        .log-panel h3 { background: #9b59b6; color: white; padding: 12px; text-align: center; }
+        
+        /* 仅日志内容区有滚动条 */
+        .log-container { 
+            background: #1e1e1e; 
+            color: #d4d4d4; 
+            padding: 15px; 
+            font-family: 'Consolas', 'Monaco', monospace; 
+            font-size: 13px; 
+            line-height: 1.4; 
+            overflow-y: auto; 
+            height: 450px;
+            white-space: pre-wrap; 
+            word-wrap: break-word; 
+            margin: 0 20px 20px 20px; 
+            border-radius: 8px; 
+        }
+        
+        button { border: none; color: white; padding: 12px 20px; font-size: 16px; border-radius: 40px; cursor: pointer; font-weight: bold; transition: all 0.3s ease; flex: 1; }
+        button:hover { transform: scale(1.02); }
+        button:disabled { background: #95a5a6 !important; cursor: not-allowed; transform: none !important; }
+        
+        .btn-start { background: #2ecc71; }
+        .btn-start:hover { background: #27ae60; }
+        .btn-stop { background: #e74c3c; }
+        .btn-stop:hover { background: #c0392b; }
+        
+        .status { text-align: center; padding: 0 20px 20px 20px; font-size: 14px; color: #2c3e50; font-weight: 500; }
+        
+        @media (max-width: 1000px) { 
+            .image-panel { min-width: 100%; } 
+            .control-panel { min-width: 100%; } 
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <div class="image-panel">
+        <h3>📷 最新分拣分析照片</h3>
+        <img id="analysis-image" src="/get_latest_image" alt="分拣分析照片" style="width:100%;">
+    </div>
+    
+    <div class="control-panel">
+        <!-- 分拣控制面板（无滚动条） -->
+        <div class="sorting-control-panel">
+            <h3>🤖 分拣控制</h3>
+            <div class="sorting-controls">
+                <button id="startBtn" class="btn-start">🚀 开始分拣</button>
+                <button id="stopBtn" class="btn-stop" disabled>⏹️ 停止分拣</button>
+            </div>
+            <div class="status" id="sortingStatus">系统就绪，点击开始分拣</div>
+        </div>
+        
+        <!-- 运行日志面板（仅内容区带滚动条） -->
+        <div class="log-panel">
+            <h3>📝 运行日志</h3>
+            <div id="logContainer" class="log-container">等待开始分拣...</div>
+        </div>
+    </div>
+</div>
+
+<script>
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const sortingStatus = document.getElementById('sortingStatus');
+    const logContainer = document.getElementById('logContainer');
+    const analysisImage = document.getElementById('analysis-image');
+    
+    let logPollingInterval;
+    let imageRefreshInterval;
+
+    // 开始分拣
+    startBtn.addEventListener('click', async () => {
+        try {
+            const response = await fetch('/start_sorting', { method: 'POST' });
+            const data = await response.json();
+            
+            if (data.status === 'ok') {
+                // 更新UI状态
+                startBtn.disabled = true;
+                stopBtn.disabled = false;
+                sortingStatus.innerText = '🔄 分拣中...';
+                sortingStatus.style.color = '#e67e22';
+                logContainer.textContent = '';
+                
+                // 开始轮询日志
+                logPollingInterval = setInterval(pollLogs, 500);
+                
+                // 开始定时刷新照片（每2秒刷新一次）
+                imageRefreshInterval = setInterval(refreshImage, 2000);
+            } else {
+                alert('启动失败：' + data.message);
+            }
+        } catch (error) {
+            alert('网络错误：' + error);
+        }
+    });
+
+    // 停止分拣
+    stopBtn.addEventListener('click', async () => {
+        try {
+            const response = await fetch('/stop_sorting', { method: 'POST' });
+            const data = await response.json();
+            
+            if (data.status === 'ok') {
+                resetUI();
+                sortingStatus.innerText = '❌ 用户手动停止了分拣';
+                sortingStatus.style.color = '#e74c3c';
+            } else {
+                alert('停止失败：' + data.message);
+            }
+        } catch (error) {
+            alert('网络错误：' + error);
+        }
+    });
+
+    // 轮询分拣日志
+    async function pollLogs() {
+        try {
+            const response = await fetch('/get_sorting_log');
+            const data = await response.json();
+            
+            // 添加新日志
+            data.logs.forEach(log => {
+                logContainer.textContent += log + '\n';
+                // 自动滚动到底部
+                logContainer.scrollTop = logContainer.scrollHeight;
+            });
+            
+            // 分拣完成
+            if (data.finished) {
+                clearInterval(logPollingInterval);
+                clearInterval(imageRefreshInterval);
+                resetUI();
+                sortingStatus.innerText = '✅ 分拣完成';
+                sortingStatus.style.color = '#2ecc71';
+                // 最后刷新一次照片
+                refreshImage();
+            }
+        } catch (error) {
+            console.error('获取日志失败：', error);
+        }
+    }
+
+    // 刷新最新照片
+    function refreshImage() {
+        analysisImage.src = '/get_latest_image?t=' + new Date().getTime();
+    }
+
+    // 重置UI状态
+    function resetUI() {
+        clearInterval(logPollingInterval);
+        clearInterval(imageRefreshInterval);
+        startBtn.disabled = false;
+        stopBtn.disabled = true;
+    }
+</script>
+</body>
+</html>

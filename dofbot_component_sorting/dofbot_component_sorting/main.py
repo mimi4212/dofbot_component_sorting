@@ -1,0 +1,473 @@
+#!/usr/bin/env python3
+# coding: utf-8
+
+import os
+import sys
+import time
+import cv2 as cv
+import numpy as np
+from time import sleep
+import rclpy
+from rclpy.node import Node
+from dofbot_info.srv import Kinemarics
+import threading
+from flask import Flask, Response
+
+latest_sorting_frame = None
+frame_lock = threading.Lock()
+stream_app = Flask(__name__)
+
+@stream_app.after_request
+def add_cors_headers(response):
+    response.headers['Access-Control-Allow-Origin'] = '*'
+    response.headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS, HEAD'
+    response.headers['Access-Control-Allow-Headers'] = '*'
+    response.headers['Access-Control-Max-Age'] = '86400'
+    return response
+
+# 处理OPTIONS预检请求
+@stream_app.route('/video_feed', methods=['OPTIONS'])
+def handle_options():
+    return '', 204
+
+def generate_sorting_frames():
+    """视频流生成器"""
+    global latest_sorting_frame, frame_lock
+    # 立即创建默认画面
+    default_frame = np.zeros((480, 640, 3), dtype=np.uint8)
+    cv.putText(default_frame, "电子元件智能分拣系统", (160, 200), 
+               cv.FONT_HERSHEY_SIMPLEX, 1.2, (0, 255, 0), 3)
+    cv.putText(default_frame, "等待摄像头初始化...", (190, 260), 
+               cv.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
+    
+    while True:
+        with frame_lock:
+            if latest_sorting_frame is None:
+                frame = default_frame.copy()
+            else:
+                frame = latest_sorting_frame.copy()
+        
+        # 强制编码输出
+        try:
+            ret, buffer = cv.imencode('.jpg', frame, [cv.IMWRITE_JPEG_QUALITY, 70])
+            if ret:
+                frame_bytes = buffer.tobytes()
+                yield (b'--frame\r\n'
+                       b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
+        except Exception as e:
+            print(f"视频流编码错误：{e}")
+        
+        sleep(0.05)  #20帧每秒
+
+@stream_app.route('/video_feed')
+def video_feed():
+    return Response(generate_sorting_frames(),
+                    mimetype='multipart/x-mixed-replace; boundary=frame')
+
+def run_stream_server():
+    """后台运行视频流服务器"""
+    stream_app.run(host='0.0.0.0', port=5001, debug=False, threaded=True)
+
+PROJECT_ROOT = "/home/HwHiAiUser/E2ESamples/src/E2E-Sample/ros2_robot_arm/dofbot_component_sorting"
+CONFIG_DIR = os.path.join(PROJECT_ROOT, "config")
+OUTPUT_DIR = os.path.join(PROJECT_ROOT, "dofbot_component_sorting", "output")
+
+sys.path.insert(0, PROJECT_ROOT)
+os.makedirs(OUTPUT_DIR, exist_ok=True)
+
+print(f"✅ 项目根目录：{PROJECT_ROOT}")
+
+try:
+    import Arm_Lib
+    from dofbot_component_sorting.utils import (
+        ComponentIdentify,
+        read_XYT
+    )
+    print("✅ 成功导入所有工具")
+except Exception as e:
+    print(f"❌ 导入失败：{e}")
+    import traceback
+    traceback.print_exc()
+    sys.exit(1)
+
+#ROS2运动学客户端
+#调用ROS2逆运动学服务
+class KinematicClient(Node):
+    def __init__(self):
+        super().__init__('kinematic_client')
+        self.cli = self.create_client(Kinemarics, '/dofbot/kinemarics')
+        while not self.cli.wait_for_service(timeout_sec=1.0):
+            self.get_logger().info('等待运动学服务启动...')
+        self.req = Kinemarics.Request()
+        self.get_logger().info("运动学服务连接成功！")
+
+    def calculate_joints(self, x, y, z=0.15, timeout_sec=5.0):
+        """调用逆运动学解算"""
+        self.req.kin_name = 'ik'
+        self.req.tar_x = x
+        self.req.tar_y = y
+        self.req.tar_z = z
+        future = self.cli.call_async(self.req)
+        rclpy.spin_until_future_complete(self, future, timeout_sec=timeout_sec)
+        
+        if future.done() and future.result() is not None:
+            joints = [
+                future.result().joint1,
+                future.result().joint2,
+                future.result().joint3,
+                future.result().joint4,
+                future.result().joint5
+            ]
+            self.get_logger().info(f"✅ 解算成功：{[round(j,1) for j in joints]}")
+            return joints
+        else:
+            self.get_logger().error(f"❌ 运动学解算失败（超时{timeout_sec}秒）")
+            return None
+
+#全局配置
+#6个元件的放置位置
+PLACE_POSITIONS = {
+    "battery": [135, 43, 50, 41, 90, 0],  #左下
+    "capacitor": [150, 58, 35, 30, 90, 0],   #左中
+    "cement_resistor": [170, 65, 28, 23, 90, 0], #左上
+    "relay": [10, 65, 28, 23, 90, 0],   #右下
+    "switch1": [30, 58, 35, 30, 90, 0],   #右中
+    "switch2": [45, 43, 50, 41, 90, 0]    #右上
+}
+
+#参数表
+GRIPPER_CONFIG = {
+    "battery": {
+        "base_angle": 30,
+        "pixel_coeff": 0.35,
+        "close_angle": 130,
+        "min_open": 110,
+        "max_open": 130
+    },
+    # 电容
+    "capacitor": {
+        "base_angle": 30,
+        "pixel_coeff": 0.32,
+        "close_angle": 150,
+        "min_open": 135,
+        "max_open": 150
+    },
+    # 水泥电阻
+    "cement_resistor": {
+        "base_angle": 30,
+        "pixel_coeff": 0.28,
+        "close_angle": 143,
+        "min_open": 120,
+        "max_open": 143
+    },
+    # 继电器
+    "relay": {
+        "base_angle": 30,
+        "pixel_coeff": 0.15,
+        "close_angle": 147,
+        "min_open": 125,
+        "max_open": 147
+    },
+    # 开关1
+    "switch1": {
+        "base_angle": 30,
+        "pixel_coeff": 0.22,
+        "close_angle": 147,
+        "min_open": 120,
+        "max_open": 147
+    },
+    # 开关2
+    "switch2": {
+        "base_angle": 30,
+        "pixel_coeff": 0.18,
+        "close_angle": 126,
+        "min_open": 120,
+        "max_open": 126
+},
+    # 未知元件
+    "default": {
+        "base_angle": 30,
+        "pixel_coeff": 0.22,
+        "close_angle": 140,
+        "min_open": 120,
+        "max_open": 150
+    }
+}
+
+# 完全张开角度
+GRIPPER_FULL_OPEN = 30
+# 机械臂动作速度
+MOVE_SPEED=2500
+# 最多分拣轮次
+MAX_ROUNDS=3
+
+def calculate_gripper_angles(name, w, h):
+    """
+    自适应计算夹爪张开和闭合角度
+    """
+    config = GRIPPER_CONFIG.get(name, GRIPPER_CONFIG["default"])
+    #取最短边
+    grip_width = min(w, h)
+    #张开角度
+    open_angle = config["base_angle"] + grip_width * config["pixel_coeff"]
+    #安全限制
+    open_angle=max(config["min_open"], min(config["max_open"], open_angle))
+    close_angle = config["close_angle"]
+    
+    print(f"      📏 元件尺寸：{int(w)}x{int(h)} 像素，夹取宽度：{int(grip_width)} 像素")
+    print(f"      🤖 夹爪参数：张开 {int(open_angle)}°，闭合 {int(close_angle)}°")
+    
+    return int(open_angle), int(close_angle)
+
+def capture_and_analyze(cap, identifier, save_path=None):
+    """拍照并分析所有元件"""
+    global latest_sorting_frame, frame_lock
+    
+    #清空摄像头缓冲区
+    for _ in range(5):
+        ret, frame = cap.read()
+        if ret:
+            with frame_lock:
+                latest_sorting_frame = frame.copy()
+        else:
+            break
+        sleep(0.05)
+    for retry in range(3):
+        ret, img = cap.read()
+        if ret and img is not None:
+            with frame_lock:
+                latest_sorting_frame = img.copy()
+            break
+        print(f"   ⚠️  拍照失败，重试第 {retry+1} 次...")
+        sleep(0.5)
+    
+    if not ret or img is None:
+        print("   ❌ 拍照失败")
+        return None, []
+    
+    img = cv.resize(img, (640, 480))
+    
+    try:
+        img_draw, components = identifier.get_pos(img)
+        with frame_lock:
+            latest_sorting_frame = img_draw.copy()
+    except Exception as e:
+        print(f"   ❌ 推理失败：{e}")
+        return img, []
+    if save_path:
+        cv.imwrite(save_path, img_draw)
+        print(f"   📸 已保存实时照片：{save_path}")
+    return img_draw, components
+
+def grab_component(arm, init_joints, target_joints, place_joints, gripper_open_angle, gripper_close_angle):
+    """
+    夹取
+    """
+    print(f"   🚀 开始夹取：目标关节({target_joints[0]:.1f}, {target_joints[1]:.1f}, {target_joints[2]:.1f}, {target_joints[3]:.1f}, {target_joints[4]:.1f})")
+    try:
+        #移动到目标位置上
+        print("   1/6 移动到目标位置上方...")
+        arm.Arm_serial_servo_write6_array([
+            int(target_joints[0]),
+            int(target_joints[1])-10,
+            int(target_joints[2])+10,
+            int(target_joints[3])+8,
+            int(target_joints[4]),
+            30
+        ], MOVE_SPEED)
+        sleep(2.5)
+        #抓取
+        print(f"   2/6 闭合夹爪抓取（角度：{gripper_close_angle}°）...")
+        arm.Arm_serial_servo_write(6, gripper_close_angle, MOVE_SPEED//2)
+        sleep(1.25)
+        #回到初始位置
+        print("   3/6 抬起并回到初始位置...")
+        arm.Arm_serial_servo_write6_array([
+            init_joints[0],
+            init_joints[1],
+            init_joints[2],
+            init_joints[3],
+            init_joints[4],
+            gripper_close_angle
+        ], MOVE_SPEED)
+        sleep(2.5)
+        #移动到放置位置
+        print("   4/6 移动到放置位置...")
+        arm.Arm_serial_servo_write6_array([
+            place_joints[0],
+            place_joints[1],
+            place_joints[2],
+            place_joints[3],
+            place_joints[4],
+            gripper_close_angle
+        ], MOVE_SPEED)
+        sleep(2.5)
+        #放置
+        print("   5/6 张开夹爪放置...")
+        arm.Arm_serial_servo_write(6, GRIPPER_FULL_OPEN, MOVE_SPEED//2)
+        sleep(1.25)
+        #回到初始位置
+        print("   6/6 回到初始位置...")
+        arm.Arm_serial_servo_write6_array(init_joints, MOVE_SPEED)
+        sleep(2.5)
+
+        print("   ✅ 夹取完成")
+        return True
+    except Exception as e:
+        print(f"   ❌ 夹取过程出错：{e}")
+        return False
+
+# 主函数
+def main():
+    print("="*60)
+    print("🚀 电子元件智能分拣系统启动")
+    print("💡 机械臂移动速度：2500毫秒/步")
+    print("💡 视频流地址：http://0.0.0.0:5001/video_feed")
+    print("="*60)
+    # 启动内置视频流服务器
+    stream_thread = threading.Thread(target=run_stream_server, daemon=True)
+    stream_thread.start()
+    #初始化ROS2和运动学客户端
+    rclpy.init()
+    kinematic_client = KinematicClient()
+    init_joints = None
+    try:
+        #系统初始化。。。
+        print("\n🔧 步骤1：系统初始化...")
+        #释放所有硬件资源
+        print("   释放串口和摄像头资源...")
+        os.system("sudo fuser -k /dev/ttyUSB0 2>/dev/null")
+        os.system("sudo fuser -k /dev/video* 2>/dev/null")
+        sleep(2)
+        #初始化机械臂
+        print("   初始化机械臂...")
+        arm = Arm_Lib.Arm_Device()
+        #读取标定参数
+        print("   读取标定参数...")
+        XYT_path = os.path.join(CONFIG_DIR, "XYT_config.txt")
+        init_joints, threshold = read_XYT(XYT_path)
+        print(f"   ✅ 标定参数读取成功")
+        print(f"      初始关节角度：{init_joints}")
+        #机械臂回到初始位置
+        print("   机械臂回到初始位置...")
+        arm.Arm_serial_servo_write6_array(init_joints, MOVE_SPEED)
+        sleep(2.5)
+        print("   ✅ 机械臂就位")
+        #加载AI识别模型
+        print("   加载AI识别模型...")
+        identifier = ComponentIdentify(test_mode=False)
+        print("   ✅ 模型加载成功")
+
+        print("✅ 系统初始化完成，准备开始分拣！")
+
+        #主分拣循环
+        print("\n🎯 步骤3：开始分拣...")
+        print("="*60)
+
+        round_count = 0 #分拣次数
+        while round_count < MAX_ROUNDS:
+            round_count += 1
+            print(f"\n🔄 第 {round_count} 轮分拣")
+            print("   📷 打开摄像头...")
+            cap = None
+            for ii in range(0, 5):
+                test_cap = cv.VideoCapture(ii, cv.CAP_V4L2)
+                test_cap.set(cv.CAP_PROP_BUFFERSIZE, 1)
+                test_cap.set(cv.CAP_PROP_FRAME_WIDTH, 640)
+                test_cap.set(cv.CAP_PROP_FRAME_HEIGHT, 480)
+                test_cap.set(cv.CAP_PROP_FPS, 15)
+                if test_cap.isOpened():
+                    for _ in range(5):
+                        ret, test_img = test_cap.read()
+                    if ret and test_img is not None:
+                        cap = test_cap
+                        print(f"   ✅ 摄像头 {ii} 打开成功")
+                        # 更新视频流初始画面
+                        with frame_lock:
+                            latest_sorting_frame = test_img.copy()
+                        break
+                    test_cap.release()
+            
+            if cap is None:
+                print("   ❌ 摄像头打开失败，跳过本轮")
+                continue
+            
+            try:
+                #拍照，分析
+                print("   📸 拍照并分析...")
+                save_path = os.path.join(OUTPUT_DIR, f"round_{round_count:02d}_analyze.jpg")
+                img_draw, components = capture_and_analyze(cap, identifier, save_path)
+                if not components:
+                    print("   ✅ 没有检测到元件，分拣完成！")
+                    break
+                # 打印所有检测到的元件信息
+                print(f"   🎯 检测到 {len(components)} 个元件：")
+                for i, comp in enumerate(components):
+                    name, x, y, w, h = comp[0], comp[1], comp[2], comp[3], comp[4]
+                    print(f"      {i+1}. {name}")
+                    print(f"         世界坐标：({x:.5f}, {y:.5f})")
+                    print(f"         像素尺寸：{int(w)}x{int(h)}")
+                # 按顺序夹取
+                print("\n   🤖 开始夹取流程...")
+                success_count = 0
+                for i, comp in enumerate(components):
+                    name, x, y, w, h = comp[0], comp[1], comp[2], comp[3], comp[4]
+                    print(f"\n   👉 处理第 {i+1}/{len(components)} 个：{name}")
+                    # 智能计算该元件的夹爪角度
+                    gripper_open_angle, gripper_close_angle = calculate_gripper_angles(name, w, h)
+                    
+                    # 调用运动学服务
+                    print("      调用官方运动学解算...")
+                    target_joints = kinematic_client.calculate_joints(x, y)
+                    if not target_joints:
+                        print("      ❌ 跳过")
+                        continue
+                    # 检查放置位置
+                    if name not in PLACE_POSITIONS:
+                        print(f"      ⚠️  未知元件类型，跳过")
+                        continue
+                    place_joints = PLACE_POSITIONS[name].copy()
+                    
+                    # 执行夹取
+                    if grab_component(arm, init_joints, target_joints, place_joints, gripper_open_angle, gripper_close_angle):
+                        success_count += 1
+                
+                print(f"\n   📊 本轮分拣完成：成功 {success_count}/{len(components)} 个")
+                
+                #回到初始位置
+                print(f"\n   🔙 回到初始位置，准备下一轮...")
+                arm.Arm_serial_servo_write6_array(init_joints, MOVE_SPEED)
+                sleep(2.5)
+            
+            finally:
+                #每一轮用完都释放摄像头资源
+                if cap is not None:
+                    cap.release()
+                    print("   📷 摄像头已释放")
+                sleep(1)
+        if round_count >= MAX_ROUNDS:
+            print(f"\n⚠️  已达到最大循环次数 ({MAX_ROUNDS})，程序结束")
+    
+    except KeyboardInterrupt:
+        print("\n👋 收到 Ctrl+C，用户主动退出程序")
+    except Exception as e:
+        print(f"\n❌ 程序发生严重错误：{e}")
+        import traceback
+        traceback.print_exc()
+    finally:
+        if rclpy.ok():
+            kinematic_client.destroy_node()
+            rclpy.shutdown()
+        if 'arm' in locals() and init_joints is not None:
+            try:
+                print("\n🔧 机械臂回到安全位置...")
+                arm.Arm_serial_servo_write6_array(init_joints, MOVE_SPEED)
+                arm.Arm_serial_servo_write(6, GRIPPER_FULL_OPEN, MOVE_SPEED//2)
+                sleep(2.5)
+            except:
+                pass
+        
+        print("\n✅ 程序正常结束")
+
+if __name__ == "__main__":
+    main()

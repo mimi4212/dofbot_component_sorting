@@ -1,0 +1,7 @@
+joint1=92
+joint2=130
+joint3=0
+joint4=0
+joint5=90
+joint6=30
+thresh=140
