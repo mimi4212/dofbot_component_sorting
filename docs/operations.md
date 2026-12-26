@@ -28,7 +28,7 @@ scp -r "e:/dofbot_component_sorting/dofbot_component_sorting" root@192.168.0.2:/
 scp -r "e:/dofbot_component_sorting/web_console"            root@192.168.0.2:/tmp/web_console_new
 ```
 
-覆盖到正式位置（板端 root）：
+覆盖到正式位置（板端 SSH 中执行，不要在 Windows Git Bash 执行）：
 
 ```bash
 mkdir -p /home/HwHiAiUser/web_console

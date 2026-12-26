@@ -90,7 +90,7 @@ scp -r "e:/dofbot_component_sorting/dofbot_component_sorting" root@192.168.0.2:/
 scp -r "e:/dofbot_component_sorting/web_console"            root@192.168.0.2:/tmp/web_console_new
 ```
 
-板端（root）覆盖：
+板端 SSH（root）中覆盖（`cp` 必须在板端执行，不要在 Windows Git Bash 中执行）：
 
 ```bash
 mkdir -p /home/HwHiAiUser/web_console
