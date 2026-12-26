@@ -144,7 +144,9 @@ GRIPPER_CONFIG = {
         "pixel_coeff": 0.35,
         "close_angle": 130,
         "min_open": 110,
-        "max_open": 130
+        "max_open": 130,
+        "pregrasp_open": 30,     # 宽开下降到台面附近闭合（大而高的元件）
+        "grasp_drop_mm": 2
     },
     # 电容
     "capacitor": {
@@ -152,7 +154,9 @@ GRIPPER_CONFIG = {
         "pixel_coeff": 0.32,
         "close_angle": 150,
         "min_open": 135,
-        "max_open": 150
+        "max_open": 150,
+        "pregrasp_open": 30,
+        "grasp_drop_mm": 2
     },
     # 水泥电阻
     "cement_resistor": {
@@ -160,7 +164,9 @@ GRIPPER_CONFIG = {
         "pixel_coeff": 0.28,
         "close_angle": 143,
         "min_open": 120,
-        "max_open": 143
+        "max_open": 143,
+        "pregrasp_open": 30,
+        "grasp_drop_mm": 2
     },
     # 继电器
     "relay": {
@@ -168,23 +174,29 @@ GRIPPER_CONFIG = {
         "pixel_coeff": 0.15,
         "close_angle": 147,
         "min_open": 125,
-        "max_open": 147
+        "max_open": 147,
+        "pregrasp_open": 30,
+        "grasp_drop_mm": 2
     },
-    # 开关1（笔记本小开关：加力夹紧，原 147 偏松，抓起来会掉）
+    # 开关1（矮小圆按钮开关：必须预张 120° 再下降，闭合才不往前扫跑；抬高 15mm 防戳台面）
     "switch1": {
         "base_angle": 30,
         "pixel_coeff": 0.22,
         "close_angle": 155,
         "min_open": 120,
-        "max_open": 155
+        "max_open": 155,
+        "pregrasp_open": 120,
+        "grasp_drop_mm": -15
     },
-    # 开关2（原 126 空隙过大根本夹不住，改为 155 加力夹紧）
+    # 开关2（同上：预张 120° + 抬高 15mm + 闭合 155° 加力）
     "switch2": {
         "base_angle": 30,
         "pixel_coeff": 0.18,
         "close_angle": 155,
         "min_open": 120,
-        "max_open": 155
+        "max_open": 155,
+        "pregrasp_open": 120,
+        "grasp_drop_mm": -15
 },
     # 未知元件
     "default": {
@@ -192,7 +204,9 @@ GRIPPER_CONFIG = {
         "pixel_coeff": 0.22,
         "close_angle": 140,
         "min_open": 120,
-        "max_open": 150
+        "max_open": 150,
+        "pregrasp_open": 30,
+        "grasp_drop_mm": 2
     }
 }
 
@@ -206,8 +220,10 @@ GRIPPER_SPEED=1200
 LIFT_SPEED=1000
 # 初始位->目标位的关节插值比例，取 80% 处作为悬空过渡位（尖端约在台面上方 3.5cm）
 APPROACH_BLEND=0.8
-# 抓取下压补偿（毫米）：标定点 FK 显示台面模型 z≈-1.5mm，尖端目标取 -2mm 轻贴台面
-GRASP_DROP_MM=float(os.environ.get("DOFBOT_GRASP_DROP_MM", "2"))
+# 抓取高度补偿（毫米）：正=下压，负=抬高。默认按元件类别在 GRIPPER_CONFIG 的 grasp_drop_mm 配置；
+# 如设置环境变量 DOFBOT_GRASP_DROP_MM 则全局强制覆盖（便于现场快速试高度）。
+_DROP_ENV = os.environ.get("DOFBOT_GRASP_DROP_MM")
+GRASP_DROP_MM = float(_DROP_ENV) if _DROP_ENV not in (None, "") else None
 # 舵机闭环：读实际角度并迭代修正，使真实指尖到达目标点
 CLOSED_LOOP_ENABLED=True
 CLOSED_LOOP_TOL_MM=2.5
@@ -339,25 +355,31 @@ def move_to_joints_accurate(arm, target5, gripper_angle, time_ms, label=""):
     return cmd
 
 
-def grab_component(arm, init_joints, target_joints, place_joints, gripper_open_angle, gripper_close_angle):
+def grab_component(arm, init_joints, target_joints, place_joints, gripper_open_angle, gripper_close_angle, cls_name=""):
     """
     夹取（M2 精确版）
     说明：IK 服务返回的 5 个关节已使夹爪尖端落在目标点台面处（z≈0，已验证），
     因此不再对关节加固定偏移（旧版 j2-10/j3+10/j4+8 会把落点往后拉 3cm，导致抓空）。
     轨迹：初始位 → 过渡位(初始位到目标位 80% 插值，尖端悬空约 3.5cm) → 目标位慢速下降
           → 闭合夹爪 → 过渡位 → 初始位 → 放置位 → 张开 → 初始位
+    每类元件的预张角/高度补偿在 GRIPPER_CONFIG 的 pregrasp_open / grasp_drop_mm 配置：
+      - 电池等大件：全开 30° 下降到台面附近闭合（grasp_drop_mm 正=下压）
+      - 开关等矮小件：预张 120° 再下降、抬高 15mm，闭合时只做小行程夹紧，避免指头前伸把元件扫跑
     """
+    cfg = GRIPPER_CONFIG.get(cls_name, GRIPPER_CONFIG["default"])
+    pregrasp_open = int(cfg.get("pregrasp_open", GRIPPER_FULL_OPEN))
+    drop_mm = GRASP_DROP_MM if GRASP_DROP_MM is not None else float(cfg.get("grasp_drop_mm", 2.0))
     base5 = [float(v) for v in target_joints[:5]]
     if any(v < 0 or v > 180 for v in base5):
         print(f"   ❌ IK 关节超出范围：{[round(v, 1) for v in base5]}，跳过")
         return False
-    # 下压补偿：保持 xy 不变，把尖端再竖直压低 GRASP_DROP_MM（真实指尖比模型尖端高时用于贴到台面）
-    if GRASP_DROP_MM > 0:
-        lowered = lift_tip(base5, -GRASP_DROP_MM / 1000.0)
+    # 高度补偿（可正可负）：保持 xy 不变，把尖端竖直移动 drop_mm（正=下压，负=抬高）
+    if abs(drop_mm) > 0.01:
+        lowered = lift_tip(base5, -drop_mm / 1000.0)
         if lowered is not None:
             base5 = [float(v) for v in lowered[:5]]
         else:
-            print("   ⚠️ 下压补偿求解失败，使用 IK 原始关节")
+            print("   ⚠️ 高度补偿求解失败，使用 IK 原始关节")
     home5 = [float(v) for v in init_joints[:5]]
     wp = _blend_joints5(home5, base5, APPROACH_BLEND)
     tgt = [int(round(v)) for v in base5]
@@ -368,11 +390,11 @@ def grab_component(arm, init_joints, target_joints, place_joints, gripper_open_a
     if tip[2] > 0.03:
         print("   ⚠️ 尖端高度偏高（z > 3cm），IK 结果可能异常")
     try:
-        print("   1/7 移动到目标上方过渡位...")
-        arm.Arm_serial_servo_write6_array(wp + [GRIPPER_FULL_OPEN], MOVE_SPEED)
+        print(f"   1/7 移动到目标上方过渡位（夹爪预张 {pregrasp_open}°）...")
+        arm.Arm_serial_servo_write6_array(wp + [pregrasp_open], MOVE_SPEED)
         sleep(MOVE_SPEED / 1000.0 + 0.2)
         print("   2/7 下降到抓取位...")
-        move_to_joints_accurate(arm, base5, GRIPPER_FULL_OPEN, DESCEND_SPEED, "下降抓取位")
+        move_to_joints_accurate(arm, base5, pregrasp_open, DESCEND_SPEED, "下降抓取位")
         print(f"   3/7 闭合夹爪抓取（角度：{gripper_close_angle}°）...")
         arm.Arm_serial_servo_write(6, gripper_close_angle, GRIPPER_SPEED)
         sleep(GRIPPER_SPEED / 1000.0 + 0.3)
@@ -513,7 +535,7 @@ def main():
                     place_joints = PLACE_POSITIONS[name].copy()
                     
                     # 执行夹取
-                    if grab_component(arm, init_joints, target_joints, place_joints, gripper_open_angle, gripper_close_angle):
+                    if grab_component(arm, init_joints, target_joints, place_joints, gripper_open_angle, gripper_close_angle, cls_name=name):
                         success_count += 1
                 
                 print(f"\n   📊 本轮分拣完成：成功 {success_count}/{len(components)} 个")
