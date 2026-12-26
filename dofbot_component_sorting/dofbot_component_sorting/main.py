@@ -149,35 +149,41 @@ GRIPPER_CONFIG = {
         "grasp_drop_mm": 2,
         "auto_retry": True       # 仅按“抬起后变松(滑脱)”判失败；空夹时读回与夹住相近无法区分，不误判
     },
-    # 电容
+    # 电容（待实测：按小/薄件通用策略预设：预张 110°、抬高 6mm、闭合 150°，空夹自动重试）
     "capacitor": {
         "base_angle": 30,
         "pixel_coeff": 0.32,
         "close_angle": 150,
         "min_open": 135,
         "max_open": 150,
-        "pregrasp_open": 30,
-        "grasp_drop_mm": 2
+        "pregrasp_open": 110,
+        "grasp_drop_mm": -6,
+        "auto_retry": True,
+        "empty_check": True
     },
-    # 水泥电阻
+    # 水泥电阻（待实测：预设同小件策略，闭合 150°）
     "cement_resistor": {
         "base_angle": 30,
         "pixel_coeff": 0.28,
-        "close_angle": 143,
+        "close_angle": 150,
         "min_open": 120,
-        "max_open": 143,
-        "pregrasp_open": 30,
-        "grasp_drop_mm": 2
+        "max_open": 150,
+        "pregrasp_open": 110,
+        "grasp_drop_mm": -6,
+        "auto_retry": True,
+        "empty_check": True
     },
-    # 继电器
+    # 继电器（待实测：预设同小件策略，闭合 150°）
     "relay": {
         "base_angle": 30,
         "pixel_coeff": 0.15,
-        "close_angle": 147,
+        "close_angle": 150,
         "min_open": 125,
-        "max_open": 147,
-        "pregrasp_open": 30,
-        "grasp_drop_mm": 2
+        "max_open": 150,
+        "pregrasp_open": 110,
+        "grasp_drop_mm": -6,
+        "auto_retry": True,
+        "empty_check": True
     },
     # 开关1（矮小圆按钮开关：预张 110° 再下降，留出对位余量防指头压到元件；
     #          抬高 15mm 防戳台面；闭合 155° 加力。120° 开口偏窄，位置有偏差时会推走元件）
@@ -395,6 +401,15 @@ def grab_component(arm, init_joints, target_joints, place_joints, gripper_open_a
             pregrasp_open = int(float(os.environ["DOFBOT_SWITCH_PREOPEN"]))
         if os.environ.get("DOFBOT_SWITCH_DROP_MM"):
             drop_mm = float(os.environ["DOFBOT_SWITCH_DROP_MM"])
+    # 通用现场试参（只作用于指定类别）：
+    #   DOFBOT_TUNE=<类别名> 配合 DOFBOT_TUNE_PREOPEN / DOFBOT_TUNE_DROP / DOFBOT_TUNE_CLOSE
+    if os.environ.get("DOFBOT_TUNE", "").strip() == cls_name:
+        if os.environ.get("DOFBOT_TUNE_PREOPEN"):
+            pregrasp_open = int(float(os.environ["DOFBOT_TUNE_PREOPEN"]))
+        if os.environ.get("DOFBOT_TUNE_DROP"):
+            drop_mm = float(os.environ["DOFBOT_TUNE_DROP"])
+        if os.environ.get("DOFBOT_TUNE_CLOSE"):
+            gripper_close_angle = int(float(os.environ["DOFBOT_TUNE_CLOSE"]))
     base5 = [float(v) for v in target_joints[:5]]
     if any(v < 0 or v > 180 for v in base5):
         print(f"   ❌ IK 关节超出范围：{[round(v, 1) for v in base5]}，跳过")
