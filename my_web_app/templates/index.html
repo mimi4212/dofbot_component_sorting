@@ -62,6 +62,29 @@
         <div id="calib-info" class="note"></div>
       </div>
 
+      <div class="card grasp-card">
+        <div class="card-head">
+          <span>一键抓取</span>
+          <span class="sub">目标 1–6 · 复用已标定点位</span>
+        </div>
+        <div id="grasp-targets" class="target-grid">
+          <span class="target-empty">正在加载目标…</span>
+        </div>
+        <div class="row small">
+          <span id="grasp-target-info">未选择目标</span>
+          <span id="grasp-progress">0/7</span>
+        </div>
+        <div class="row">
+          <button id="btn-grasp-start" class="primary">开始抓取</button>
+          <button id="btn-grasp-stop" class="ghost danger" disabled>停止</button>
+        </div>
+        <div class="grasp-status">
+          <span id="grasp-step">当前步骤：空闲</span>
+          <div class="progress"><div id="grasp-bar"></div></div>
+        </div>
+        <div class="row hint-row">流程：复位 → 目标上方 → 下降 → 闭合夹爪 → 上升 → 放置位 → 松开；目标 1–6 依次对应六类放料位</div>
+      </div>
+
       <div class="card">
         <div class="card-head">
           <span>关节点动</span>

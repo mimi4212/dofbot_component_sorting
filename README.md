@@ -46,6 +46,7 @@
 - **手动控制**：J1–J5 关节滑条点动、夹爪开合滑条、笛卡尔 ±20/±5 mm 步进平移（可设悬停高度）、IK 预览与执行、回初始位、急停/解除急停。
 - **实时画面**：MJPEG 视频流 + 画面点选像素坐标。
 - **可视化标定**：在画面上点击夹爪尖端像素 →「记录标定点」（用舵机实际角度计算 TCP）→「拟合标定」→ 自动写入 `config/calibration.json`；支持清空、查看当前标定状态与 RMSE。
+- **一键自动抓取**：提供目标 1–6 按钮（直接复用现有标定系统 `teach_points.json` 前 6 条点位，不重复标定）；选中后点击「开始抓取」，机械臂自动执行「复位 → 移动到目标上方 → 下降 → 闭合夹爪 → 上升 → 返回放置位 → 张开夹爪」，目标 1–6 依次对应主程序六类放料位；实时显示当前步骤/进度，全过程写入日志面板（含时间、目标编号与结果）；可随时点击「停止」中断动作；未选择目标时点击抓取会给出提示且不执行动作。
 - **通信方式**：Flask + SSE 状态推送 + 单线程串口队列，机械臂动作串行执行。
 
 ### 3. 运动学服务（`dofbot_moveit` / `dofbot_server`）
@@ -125,8 +126,9 @@ dofbot_component_sorting/                 # 仓库根目录
 │       ├── 相机校准.ipynb                 # 原厂相机标定 notebook（参考）
 │       ├── test_*.py / main-test.py / tam.py   # 原厂测试与历史脚本（保留）
 ├── my_web_app/                           # 3D 数字孪生网页控制台（部署到 /home/HwHiAiUser/my_web_app）
-│   ├── app.py                            # Flask 路由：状态/SSE/视频/URDF/网格/关节/IK/步进/标定
-│   ├── robot.py                          # 机械臂串口队列、IK 客户端、FK、标定读写与拟合
+│   ├── app.py                            # Flask 路由：状态/SSE/视频/URDF/网格/关节/IK/步进/标定/一键抓取
+│   ├── robot.py                          # 机械臂串口队列（含停止中断）、IK 客户端、FK、标定读写与拟合
+│   ├── grasp_flow.py                     # 一键抓取任务流（复用标定前 6 点 + ArmService + 六类放料位）
 │   ├── templates/index.html              # 控制台页面
 │   ├── static/css/style.css
 │   ├── static/js/app.js                  # three.js 孪生渲染、交互、SSE

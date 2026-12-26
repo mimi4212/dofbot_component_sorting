@@ -14,6 +14,13 @@ let dispGrip = 30;
 let pickedPixel = null;                 // {u, v} 画面上选中的像素点
 const lastDragAt = [0, 0, 0, 0, 0, 0];  // 各滑块最近一次拖动时间（避免状态刷新回弹）
 
+// 一键抓取（目标 1–6 复用现有标定系统 teach_points 前 6 条点位）
+let graspTargets = [];
+let selectedTarget = null;
+let graspRunId = null;
+let lastGraspSeq = 0;
+let graspSeenOnce = false;
+
 // ------------------------------------------------------------ 日志
 function log(msg, cls = '') {
   const el = $('log');
@@ -260,7 +267,8 @@ function setChip(el, text, cls) {
 }
 
 function updateControlDisabled(s) {
-  const locked = s.estop || !s.arm_ready || s.moving;
+  const graspActive = !!(s.grasp && s.grasp.active);
+  const locked = s.estop || !s.arm_ready || s.moving || graspActive;
   for (const sl of sliderEls) sl.input.disabled = locked;
   $('grip-slider').disabled = locked;
   $('btn-home').disabled = locked;
@@ -272,6 +280,13 @@ function updateControlDisabled(s) {
   $('btn-estop-clear').classList.toggle('hidden', !s.estop);
   document.body.classList.toggle('estop-on', !!s.estop);
   document.querySelectorAll('.step-btn').forEach((b) => { b.disabled = locked; });
+
+  // 一键抓取控件：未选目标也允许点击「开始抓取」，由点击处理给出提示
+  $('btn-grasp-start').disabled = graspActive;
+  $('btn-grasp-stop').disabled = !graspActive;
+  document.querySelectorAll('.target-btn').forEach((b) => {
+    b.disabled = graspActive || b.dataset.available !== '1';
+  });
 }
 
 function onState(s) {
@@ -311,7 +326,111 @@ function onState(s) {
     ? `✔ 已标定：${s.calibration.n} 点，RMSE ≈ ${s.calibration.rmse_mm} mm`
     : '尚未拟合标定矩阵';
 
+  if (s.grasp) onGraspState(s.grasp);
   updateControlDisabled(s);
+}
+
+// ------------------------------------------------------------ 一键抓取
+async function loadGraspTargets() {
+  const box = $('grasp-targets');
+  try {
+    const res = await fetch('/api/grasp/targets');
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || '加载失败');
+    graspTargets = data.targets || [];
+    if (selectedTarget && !graspTargets.some((t) => t.id === selectedTarget && t.available)) {
+      selectedTarget = null;
+    }
+    renderGraspTargets();
+    updateGraspTargetInfo();
+  } catch (e) {
+    box.innerHTML = `<span class="target-empty">目标加载失败：${escapeHtml(e.message)}</span>`;
+  }
+}
+
+function renderGraspTargets() {
+  const box = $('grasp-targets');
+  if (!graspTargets.length) {
+    box.innerHTML = '<span class="target-empty">暂无标定目标，请先在标定面板采点</span>';
+    return;
+  }
+  const active = !!(state && state.grasp && state.grasp.active);
+  box.innerHTML = '';
+  graspTargets.forEach((t) => {
+    const btn = document.createElement('button');
+    btn.className = 'target-btn'
+      + (t.available ? '' : ' unavailable')
+      + (selectedTarget === t.id ? ' selected' : '');
+    btn.dataset.id = t.id;
+    btn.dataset.available = t.available ? '1' : '0';
+    btn.disabled = !t.available || active;
+    btn.title = t.available
+      ? `标定点 #${t.point_index} → ${t.place_label}`
+      : '尚未标定';
+    const sub = (t.available && t.tcp)
+      ? `(${t.tcp[0].toFixed(3)}, ${t.tcp[1].toFixed(3)})`
+      : '未标定';
+    btn.innerHTML = `<span class="tid">目标 ${t.id}</span><span class="tsub">${escapeHtml(sub)}</span>`;
+    btn.addEventListener('click', () => selectGraspTarget(t.id));
+    box.appendChild(btn);
+  });
+}
+
+function selectGraspTarget(id) {
+  if (state && state.grasp && state.grasp.active) return;
+  const t = graspTargets.find((x) => x.id === id);
+  if (!t || !t.available) {
+    log(`⚠️ 目标 ${id} 尚未标定，无法选择`, 'warn');
+    return;
+  }
+  selectedTarget = id;
+  renderGraspTargets();
+  updateGraspTargetInfo();
+  log(`已选择 ${t.label}：标定点 #${t.point_index}，TCP(${t.tcp[0].toFixed(4)}, ${t.tcp[1].toFixed(4)}, ${t.tcp[2].toFixed(4)}) → ${t.place_label}`);
+}
+
+function updateGraspTargetInfo() {
+  const t = graspTargets.find((x) => x.id === selectedTarget);
+  $('grasp-target-info').textContent = t
+    ? `${t.label} · 标定点 #${t.point_index} → ${t.place_label}`
+    : '未选择目标';
+}
+
+function onGraspState(g) {
+  const active = !!g.active;
+  // 首次连接只显示当前状态，不回放历史日志；新任务（run_id 变化）从 seq=0 开始接收
+  if (!graspSeenOnce) {
+    graspSeenOnce = true;
+    graspRunId = g.run_id;
+    lastGraspSeq = (g.events || []).reduce((m, e) => Math.max(m, e.seq || 0), 0);
+  } else if (g.run_id !== graspRunId) {
+    graspRunId = g.run_id;
+    lastGraspSeq = 0;
+  }
+  for (const ev of (g.events || [])) {
+    if ((ev.seq || 0) > lastGraspSeq) {
+      lastGraspSeq = ev.seq;
+      const prefix = ev.target_id != null ? `目标#${ev.target_id} ` : '';
+      log(`${prefix}${ev.msg}`, ev.level || '');
+    }
+  }
+
+  const total = g.step_total || 7;
+  const step = Math.max(0, Math.min(total, g.step || 0));
+  $('grasp-progress').textContent = `${step}/${total}`;
+  $('grasp-bar').style.width = `${(step / total) * 100}%`;
+  if (active) {
+    $('grasp-step').textContent = `当前步骤 ${step}/${total}：${g.step_label || '准备中'}`;
+  } else if (g.result === 'success') {
+    $('grasp-step').textContent = `✅ ${g.result_text || '抓取完成'}`;
+  } else if (g.result === 'stopped') {
+    $('grasp-step').textContent = `⏹ ${g.result_text || '已停止'}`;
+  } else if (g.result === 'error') {
+    $('grasp-step').textContent = `❌ ${g.result_text || '抓取失败'}`;
+  } else {
+    $('grasp-step').textContent = '当前步骤：空闲';
+    $('grasp-bar').style.width = '0%';
+  }
 }
 
 function connectEvents() {
@@ -353,6 +472,7 @@ function initButtons() {
       const r = await postJSON('/api/teach_point', pickedPixel);
       if (r.ok) {
         log(`已记录标定点 #${r.count}: 像素(${pickedPixel.u}, ${pickedPixel.v}) ↔ TCP(${r.tcp.map((v) => v.toFixed(4)).join(', ')})`);
+        loadGraspTargets();
       } else {
         log('⚠️ ' + r.error, 'warn');
       }
@@ -378,7 +498,43 @@ function initButtons() {
       $('cam-marker').classList.add('hidden');
       $('pixel-label').textContent = '像素: 未选择';
       log('已清空标定点');
+      loadGraspTargets();
     } catch (e) { log('⚠️ 清空失败: ' + e.message, 'err'); }
+  });
+
+  $('btn-grasp-start').addEventListener('click', async () => {
+    if (state && state.grasp && state.grasp.active) {
+      log('⚠️ 已有抓取任务正在执行，请先停止或等待完成', 'warn');
+      return;
+    }
+    if (!selectedTarget) {
+      log('⚠️ 请先选择目标（1–6）再点击开始抓取', 'warn');
+      $('grasp-step').textContent = '请先选择目标 1–6';
+      return;
+    }
+    try {
+      const r = await postJSON('/api/grasp/start', { target_id: selectedTarget });
+      if (!r.ok) {
+        log('⚠️ 抓取未开始：' + r.error, 'warn');
+        $('grasp-step').textContent = '未能开始：' + r.error;
+        return;
+      }
+      $('btn-grasp-stop').disabled = false;
+      $('btn-grasp-start').disabled = true;
+      log(`▶ 已启动一键抓取：目标 #${r.target_id}（过程中可点击「停止」中断）`);
+    } catch (e) {
+      log('❌ 启动抓取失败：' + e.message, 'err');
+    }
+  });
+
+  $('btn-grasp-stop').addEventListener('click', async () => {
+    try {
+      const r = await postJSON('/api/grasp/stop', {});
+      if (r.ok) log('⏹ 已发送停止指令，正在中断动作…', 'warn');
+      else log('⚠️ ' + r.error, 'warn');
+    } catch (e) {
+      log('❌ 停止失败：' + e.message, 'err');
+    }
   });
 
   $('btn-ik-preview').addEventListener('click', () => doIk(false));
@@ -475,6 +631,7 @@ async function main() {
   buildSliders();
   initCamera();
   initButtons();
+  loadGraspTargets();
   window.addEventListener('resize', onResize);
   connectEvents();
   animate();

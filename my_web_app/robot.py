@@ -318,6 +318,7 @@ class ArmService:
         self._jobs = collections.deque()
         self._pending_jog = None
         self._started = False
+        self._motion_seq = 0   # 动作序号：stop_motion/estop 时递增，用于提前结束当前动作等待
 
     # ---------- 启动 ----------
     def start(self):
@@ -390,8 +391,11 @@ class ArmService:
             self._cv.notify_all()
             return True, ""
 
-    def move_to(self, joints6, time_ms=MOVE_TIME_MS, label=""):
-        """运动到 6 个舵机目标角度（j1..j5 + 夹爪）。返回 (ok, msg)"""
+    def move_to(self, joints6, time_ms=MOVE_TIME_MS, label="", event=None):
+        """运动到 6 个舵机目标角度（j1..j5 + 夹爪）。
+
+        返回 (ok, msg)；event 为可选 threading.Event，动作执行完成（或被停止/急停清空）时 set。
+        """
         with self.lock:
             if self.estop:
                 return False, "已急停，请先解除急停"
@@ -409,15 +413,25 @@ class ArmService:
             except (TypeError, ValueError):
                 return False, "关节角度无效"
             time_ms = max(100, min(6000, int(time_ms)))
-            self._jobs.append((clean, time_ms, label or "运动"))
+            self._jobs.append((clean, time_ms, label or "运动", event))
             self._cv.notify_all()
             return True, ""
+
+    @staticmethod
+    def _release_job_events(jobs):
+        for job in jobs:
+            ev = job[3] if len(job) > 3 else None
+            if ev is not None:
+                ev.set()
 
     def estop_on(self):
         with self.lock:
             self.estop = True
+            self._motion_seq += 1
+            dropped = list(self._jobs)
             self._jobs.clear()
             self._pending_jog = None
+            self._release_job_events(dropped)
             self.status = "已急停"
             self._cv.notify_all()
 
@@ -426,18 +440,49 @@ class ArmService:
             self.estop = False
             self.status = "机械臂已就绪" if self.arm is not None else self.status
 
+    def stop_motion(self):
+        """立即中断当前运动并清空后续队列（供一键抓取「停止」按钮使用）。
+
+        已下发的舵机定时运动无法被软件回滚，这里把当前实际角度以 100ms 写回，
+        让舵机尽快停住；工作线程会因 _motion_seq 变化提前结束等待。
+        """
+        with self.lock:
+            self._motion_seq += 1
+            dropped = list(self._jobs)
+            self._jobs.clear()
+            self._pending_jog = None
+            self._release_job_events(dropped)
+            if self.arm is not None and not self.estop:
+                current = list(self.joints)
+                try:
+                    act = [self.arm.Arm_serial_servo_read(i) for i in range(1, 6)]
+                    if all(v is not None for v in act):
+                        current = [int(round(v)) for v in act] + [int(round(self.joints[5]))]
+                    self.arm.Arm_serial_servo_write6_array(current[:6], 100)
+                except Exception:  # noqa: BLE001
+                    pass
+                self.joints = current
+                self.tcp = fk_tip(current[:5])
+                self.status = "已停止（手动中断）"
+            self._cv.notify_all()
+
     # ---------- 工作线程 ----------
     def _worker(self):
         while True:
+            ev = None
             with self._cv:
                 while not self._jobs and self._pending_jog is None:
                     self._cv.wait(timeout=0.5)
                 if self.estop:
+                    dropped = list(self._jobs)
                     self._jobs.clear()
                     self._pending_jog = None
+                    self._release_job_events(dropped)
                     continue
                 if self._jobs:
-                    joints, time_ms, label = self._jobs.popleft()
+                    job = self._jobs.popleft()
+                    joints, time_ms, label = job[0], job[1], job[2]
+                    ev = job[3] if len(job) > 3 else None
                     kind = "move"
                 else:
                     sid, angle, time_ms = self._pending_jog
@@ -448,36 +493,51 @@ class ArmService:
                     kind = "jog"
                 if self.arm is None:
                     self.moving = False
+                    if ev is not None:
+                        ev.set()
                     continue
                 self.moving = True
                 self._active_kind = kind
                 self.status = ("执行: " + label) if label else "点动中"
+                seq = self._motion_seq
+            err_msg = ""
             try:
                 self.arm.Arm_serial_servo_write6_array(joints, time_ms)
                 with self.lock:
                     self.joints = joints
                     self.tcp = fk_tip(joints[:5])
-                sleep(time_ms / 1000.0)
-                # 读回舵机实际角度，用真实姿态更新状态（消除下垂/跟踪误差导致的漂移）
-                try:
-                    act = [self.arm.Arm_serial_servo_read(i) for i in range(1, 6)]
-                    if all(v is not None for v in act):
-                        with self.lock:
-                            self.joints = [int(round(v)) for v in act] + [joints[5]]
-                            self.tcp = fk_tip(act)
-                except Exception:  # noqa: BLE001
-                    pass
+                # 等待舵机走完；若期间 stop_motion/estop 递增了 _motion_seq 则提前结束
+                deadline = time.time() + time_ms / 1000.0
+                with self._cv:
+                    while self._motion_seq == seq and not self.estop:
+                        remain = deadline - time.time()
+                        if remain <= 0:
+                            break
+                        self._cv.wait(timeout=min(remain, 0.1))
+                # 未被中断时读回舵机实际角度，用真实姿态更新状态（消除下垂/跟踪误差导致的漂移）
+                if self._motion_seq == seq and not self.estop:
+                    try:
+                        act = [self.arm.Arm_serial_servo_read(i) for i in range(1, 6)]
+                        if all(v is not None for v in act):
+                            with self.lock:
+                                self.joints = [int(round(v)) for v in act] + [joints[5]]
+                                self.tcp = fk_tip(act)
+                    except Exception:  # noqa: BLE001
+                        pass
             except Exception as e:  # noqa: BLE001
-                with self.lock:
-                    self.error = "舵机指令失败: %s" % e
+                err_msg = "舵机指令失败: %s" % e
             finally:
                 with self.lock:
+                    if err_msg:
+                        self.error = err_msg
                     self.moving = False
                     self._active_kind = ""
                     if self.estop:
                         self.status = "已急停"
                     elif self.arm is not None:
                         self.status = "机械臂已就绪"
+                    if ev is not None:
+                        ev.set()
 
 
 # ---------------------------------------------------------------- ROS2 运动学

@@ -7,7 +7,8 @@
   3. 以 root 运行（或已加入 tty,dialout 组），且 main.py 没有在运行（摄像头/串口互斥）
 
 页面功能：3D 数字孪生（URDF + STL 网格）、关节滑条实时点动、夹爪开合、
-笛卡尔目标 IK 预览/执行、回初始位、急停、实时视频、标定点采集与单应拟合。
+笛卡尔目标 IK 预览/执行、回初始位、急停、实时视频、标定点采集与单应拟合、
+一键自动抓取（目标 1–6 复用标定点位，支持实时步骤显示与停止中断）。
 """
 
 import os
@@ -36,6 +37,7 @@ from robot import (
     save_calibration,
     fit_homography,
 )
+from grasp_flow import AutoGraspManager
 
 app = Flask(__name__)
 app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
@@ -43,6 +45,7 @@ app.config["JSON_AS_ASCII"] = False
 
 arm = ArmService()
 kin = Kinematics()
+auto_grasp = AutoGraspManager(arm, kin, load_teach_points)
 
 MOVEIT_DIRS = [
     os.path.join(robot.ROS2_ROOT, "ros2_ws", "src", "dofbot_moveit"),
@@ -174,6 +177,7 @@ def build_state():
         "calibration": (
             {"rmse_mm": round(calib.get("rmse_mm", 0), 3), "n": calib.get("n")} if calib else None
         ),
+        "grasp": auto_grasp.public_state(),
         "ts": round(time.time(), 2),
     }
 
@@ -380,6 +384,30 @@ def api_estop():
 def api_estop_clear():
     arm.estop_clear()
     return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------- 一键自动抓取
+@app.route("/api/grasp/targets")
+def api_grasp_targets():
+    """目标 1~6：直接复用现有标定系统的 teach_points 前 6 条点位数据"""
+    targets = [
+        {k: v for k, v in t.items() if not k.startswith("_")}
+        for t in auto_grasp.targets()
+    ]
+    return jsonify({"ok": True, "count": len(targets), "targets": targets})
+
+
+@app.route("/api/grasp/start", methods=["POST"])
+def api_grasp_start():
+    data = _json_body()
+    ok, msg, target_id = auto_grasp.start(data.get("target_id"))
+    return jsonify({"ok": ok, "error": msg, "target_id": target_id})
+
+
+@app.route("/api/grasp/stop", methods=["POST"])
+def api_grasp_stop():
+    ok, msg = auto_grasp.stop()
+    return jsonify({"ok": ok, "error": msg})
 
 
 # ---------------------------------------------------------------- 标定点 & 标定拟合
