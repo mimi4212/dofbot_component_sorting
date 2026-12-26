@@ -22,21 +22,86 @@ let lastGraspSeq = 0;
 let graspSeenOnce = false;
 let lastGraspResult = null;
 let graspDetecting = false;
-let graspDetectMsg = '尚未识别，点击「刷新识别」';
+let graspDetectMsg = '未识别';
+let sseConnected = true;
 
-// ------------------------------------------------------------ 日志
-function log(msg, cls = '') {
-  const el = $('log');
-  const now = new Date();
-  const t = now.toTimeString().slice(0, 8);
-  const div = document.createElement('div');
-  if (cls) div.className = cls;
-  div.innerHTML = `<span class="t">[${t}]</span> ${escapeHtml(msg)}`;
-  el.prepend(div);
-  while (el.childElementCount > 120) el.removeChild(el.lastChild);
-}
+// ------------------------------------------------------------ 日志 / 提示
+const LOG_ICONS = { ok: '✓', warn: '!', err: '×', info: 'i' };
+
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// 去掉历史消息前缀里的表情/符号，日志统一用小型图标 + 文字颜色区分
+function cleanLogMsg(msg) {
+  return String(msg)
+    .replace(/^[\s\u2190-\u21FF\u2300-\u27BF\u2B00-\u2BFF\u{1F000}-\u{1FAFF}\uFE0F\u25A0-\u25FF]+/u, '')
+    .trim();
+}
+
+function log(msg, cls = '') {
+  const el = $('log');
+  const level = ['ok', 'warn', 'err'].includes(cls) ? cls : 'info';
+  const now = new Date();
+  const t = now.toTimeString().slice(0, 8);
+  const text = cleanLogMsg(msg) || String(msg);
+  const row = document.createElement('div');
+  row.className = `log-row ${level}`;
+  row.setAttribute('role', 'button');
+  row.tabIndex = 0;
+  row.title = '点击复制';
+  row.innerHTML = `<span class="log-ico">${LOG_ICONS[level]}</span><span class="log-time">${t}</span><span class="log-msg">${escapeHtml(text)}</span>`;
+  const copy = () => {
+    copyText(`[${t}] ${text}`);
+    toast('已复制日志', 'ok', 1500);
+  };
+  row.addEventListener('click', copy);
+  row.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); copy(); }
+  });
+  el.prepend(row);
+  while (el.childElementCount > 120) el.removeChild(el.lastChild);
+  el.scrollTop = 0;
+}
+
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+  } catch (e) { /* 回退到 execCommand */ }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand('copy'); } catch (e) { /* 忽略 */ }
+  ta.remove();
+}
+
+function toast(msg, type = 'info', timeout) {
+  const box = $('toast-container');
+  if (!box) return;
+  const icon = type === 'ok' ? '✓' : type === 'warn' ? '!' : type === 'err' ? '×' : 'i';
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.innerHTML = `<span class="toast-ico">${icon}</span><span class="toast-msg">${escapeHtml(msg)}</span>`
+    + '<button class="toast-close" type="button" aria-label="关闭">×</button>';
+  const close = () => {
+    if (!el.isConnected) return;
+    el.classList.add('hide');
+    setTimeout(() => el.remove(), 150);
+  };
+  el.querySelector('.toast-close').addEventListener('click', (e) => {
+    e.stopPropagation();
+    close();
+  });
+  box.appendChild(el);
+  while (box.childElementCount > 3) box.firstElementChild.remove();
+  const ttl = timeout ?? (type === 'err' ? 5000 : 2400);
+  if (ttl > 0) setTimeout(close, ttl);
 }
 
 async function postJSON(url, body) {
@@ -57,8 +122,8 @@ renderer.setSize(wrap.clientWidth, wrap.clientHeight);
 wrap.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0d1728);
-scene.fog = new THREE.Fog(0x0d1728, 1.8, 4.2);
+scene.background = new THREE.Color(0x14181c);
+scene.fog = new THREE.Fog(0x14181c, 2.2, 4.8);
 
 const camera = new THREE.PerspectiveCamera(42, wrap.clientWidth / Math.max(1, wrap.clientHeight), 0.01, 30);
 camera.up.set(0, 0, 1);
@@ -72,16 +137,16 @@ controls.minDistance = 0.15;
 controls.maxDistance = 2.0;
 controls.update();
 
-scene.add(new THREE.HemisphereLight(0xe6efff, 0x16202f, 1.25));
-const keyLight = new THREE.DirectionalLight(0xffffff, 1.7);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x1b2028, 1.1));
+const keyLight = new THREE.DirectionalLight(0xffffff, 1.4);
 keyLight.position.set(0.5, -0.7, 0.95);
 scene.add(keyLight);
-const rimLight = new THREE.DirectionalLight(0x7fa8ff, 0.55);
+const rimLight = new THREE.DirectionalLight(0x8fa8cc, 0.35);
 rimLight.position.set(-0.6, 0.5, 0.35);
 scene.add(rimLight);
 
 // 地面网格（机器人基座坐标系 z=0 平面，1 格 = 25mm）
-const grid = new THREE.GridHelper(1.0, 40, 0x33507f, 0x1b2c49);
+const grid = new THREE.GridHelper(1.0, 40, 0x2f3a4a, 0x202733);
 grid.rotation.x = Math.PI / 2;
 scene.add(grid);
 
@@ -92,13 +157,13 @@ scene.add(axes);
 // 夹爪尖端 TCP 标记（实时位置）
 const tcpMarker = new THREE.Mesh(
   new THREE.SphereGeometry(0.0065, 18, 18),
-  new THREE.MeshBasicMaterial({ color: 0xff5566 })
+  new THREE.MeshBasicMaterial({ color: 0x4a8cff })
 );
 tcpMarker.position.set(0, 0.25, 0.0);
 scene.add(tcpMarker);
 const tcpHalo = new THREE.Mesh(
   new THREE.RingGeometry(0.009, 0.013, 32),
-  new THREE.MeshBasicMaterial({ color: 0xff8899, side: THREE.DoubleSide, transparent: true, opacity: 0.6 })
+  new THREE.MeshBasicMaterial({ color: 0x4a8cff, side: THREE.DoubleSide, transparent: true, opacity: 0.35 })
 );
 tcpMarker.add(tcpHalo);
 // 让圆环平躺（XY 平面），tcpMarker 在 z=0 处
@@ -184,7 +249,7 @@ async function buildRobot() {
   if (linkGroups['link5']) {
     const padGeo = new THREE.BoxGeometry(0.006, 0.018, 0.026);
     const padMat = new THREE.MeshStandardMaterial({
-      color: 0xffb347, emissive: 0x8a5200, emissiveIntensity: 0.55, metalness: 0.2, roughness: 0.5,
+      color: 0x3c6fb8, metalness: 0.2, roughness: 0.55,
     });
     for (const s of [-1, 1]) {
       const pad = new THREE.Mesh(padGeo, padMat);
@@ -252,9 +317,9 @@ async function queueJog(servo, angle) {
       jogPending = null;
       try {
         const r = await postJSON('/api/joint', { servo: job.servo, angle: job.angle, time_ms: 250 });
-        if (!r.ok && r.error && !/正在执行动作/.test(r.error)) log('⚠️ ' + r.error, 'warn');
+        if (!r.ok && r.error && !/正在执行动作/.test(r.error)) log(r.error, 'warn');
       } catch (e) {
-        log('⚠️ 点动请求失败: ' + e.message, 'err');
+        log('点动请求失败：' + e.message, 'err');
       }
       await new Promise((res) => setTimeout(res, 60));
     }
@@ -264,12 +329,29 @@ async function queueJog(servo, angle) {
 }
 
 // ------------------------------------------------------------ 状态同步
-function setChip(el, text, cls) {
-  el.textContent = text;
-  el.className = 'chip' + (cls ? ' ' + cls : '');
+function renderStatus(s) {
+  const box = $('status-tags');
+  if (!box) return;
+  const tags = [];
+  if (!sseConnected) tags.push(['连接中断', 'bad']);
+  if (s) {
+    if (s.estop) tags.push(['已急停', 'bad']);
+    if (!s.arm_ready) tags.push(['机械臂未就绪', s.arm_error ? 'bad' : 'warn']);
+    if (!s.kin_ready) tags.push(['运动学离线', 'warn']);
+    if (s.camera && !s.camera.ok) tags.push(['摄像头离线', 'warn']);
+  }
+  box.innerHTML = tags.map(([text, cls]) => `<span class="tag ${cls}">${escapeHtml(text)}</span>`).join('');
+}
+
+function setGraspStartLoading(active) {
+  const btn = $('btn-grasp-start');
+  if (!btn) return;
+  btn.classList.toggle('is-loading', active);
+  btn.textContent = active ? '抓取中' : '抓取';
 }
 
 function updateControlDisabled(s) {
+  if (!s) return;
   const graspActive = !!(s.grasp && s.grasp.active);
   const locked = s.estop || !s.arm_ready || s.moving || graspActive;
   for (const sl of sliderEls) sl.input.disabled = locked;
@@ -284,27 +366,25 @@ function updateControlDisabled(s) {
   document.body.classList.toggle('estop-on', !!s.estop);
   document.querySelectorAll('.step-btn').forEach((b) => { b.disabled = locked; });
 
-  // 一键抓取控件：未选目标也允许点击「开始抓取」，由点击处理给出提示
+  // 一键抓取控件：未选目标也允许点击「抓取」，由点击处理给出提示
+  setGraspStartLoading(graspActive);
   $('btn-grasp-start').disabled = graspActive || graspDetecting;
   $('btn-grasp-stop').disabled = !graspActive;
   $('btn-grasp-detect').disabled = graspActive || graspDetecting;
-  document.querySelectorAll('.target-btn').forEach((b) => {
+  document.querySelectorAll('.target-row:not(.empty)').forEach((b) => {
     b.disabled = graspActive || graspDetecting;
   });
 }
 
 function onState(s) {
   state = s;
-  // 状态徽标
-  setChip($('chip-arm'), s.arm_ready ? '机械臂就绪' : '机械臂未就绪', s.arm_ready ? 'ok' : (s.arm_error ? 'bad' : 'warn'));
-  setChip($('chip-kin'), s.kin_ready ? '运动学在线' : '运动学离线', s.kin_ready ? 'ok' : 'warn');
-  setChip($('chip-cam'), s.camera.ok ? '摄像头在线' : '摄像头离线', s.camera.ok ? 'ok' : 'warn');
-  setChip($('chip-move'), s.estop ? '已急停' : (s.moving ? '动作中' : '空闲'), s.estop ? 'bad' : (s.moving ? 'warn' : 'ok'));
+  renderStatus(s);
+  document.body.classList.add('ui-ready');
 
   // TCP 显示
   if (s.tcp) {
     $('tcp-hint').textContent =
-      `TCP（夹爪尖端）: x=${s.tcp[0].toFixed(4)}  y=${s.tcp[1].toFixed(4)}  z=${s.tcp[2].toFixed(4)} m`;
+      `TCP x=${s.tcp[0].toFixed(4)} y=${s.tcp[1].toFixed(4)} z=${s.tcp[2].toFixed(4)} m`;
     tcpMarker.position.set(s.tcp[0], s.tcp[1], Math.max(0, s.tcp[2]));
   }
 
@@ -325,10 +405,10 @@ function onState(s) {
   }
 
   // 标定信息
-  $('teach-info').textContent = `标定点: ${s.teach_count}`;
+  $('teach-info').textContent = `标定点 ${s.teach_count}`;
   $('calib-info').textContent = s.calibrated && s.calibration
-    ? `✔ 已标定：${s.calibration.n} 点，RMSE ≈ ${s.calibration.rmse_mm} mm`
-    : '尚未拟合标定矩阵';
+    ? `已标定 ${s.calibration.n} 点 · RMSE ${Number(s.calibration.rmse_mm).toFixed(2)} mm`
+    : '未标定';
 
   if (s.grasp) onGraspState(s.grasp);
   updateControlDisabled(s);
@@ -338,7 +418,10 @@ function onState(s) {
 async function detectGraspTargets(showLog = true) {
   if (graspDetecting) return;
   if (state && state.grasp && state.grasp.active) {
-    if (showLog) log('⚠️ 抓取进行中，暂不能刷新识别', 'warn');
+    if (showLog) {
+      log('抓取进行中，不能识别', 'warn');
+      toast('抓取进行中，不能识别', 'warn');
+    }
     return;
   }
   graspDetecting = true;
@@ -351,22 +434,22 @@ async function detectGraspTargets(showLog = true) {
     if (!data.ok) throw new Error(data.error || '识别失败');
     graspTargets = data.targets || [];
     selectedTarget = null;
-    const timeStr = new Date().toTimeString().slice(0, 8);
-    graspDetectMsg = graspTargets.length
-      ? `识别到 ${graspTargets.length} 个元件（${timeStr}）`
-      : `未识别到元件（${timeStr}）`;
+    graspDetectMsg = graspTargets.length ? `已识别 ${graspTargets.length} 个` : '未识别到元件';
     if (showLog) {
       if (graspTargets.length) {
-        log(`🔍 识别到 ${graspTargets.length} 个元件：` + graspTargets.map((t) => `#${t.id} ${t.class_label}`).join('、'));
+        log(`识别到 ${graspTargets.length} 个元件：` + graspTargets.map((t) => `#${t.id} ${t.class_label}`).join('、'));
+        toast(`已识别 ${graspTargets.length} 个元件`, 'ok');
       } else {
-        log('🔍 画面中未识别到元件，请调整摆放后点击「刷新识别」', 'warn');
+        log('未识别到元件', 'warn');
+        toast('未识别到元件', 'warn');
       }
     }
   } catch (e) {
     graspTargets = [];
     selectedTarget = null;
-    graspDetectMsg = '识别失败：' + e.message;
-    log(`⚠️ 元件识别失败：${e.message}`, 'warn');
+    graspDetectMsg = '识别失败';
+    log(`识别失败：${e.message}`, 'warn');
+    toast(`识别失败：${e.message}`, 'err');
   } finally {
     graspDetecting = false;
     renderGraspTargets();
@@ -379,28 +462,38 @@ function renderGraspTargets() {
   const box = $('grasp-targets');
   $('grasp-detect-info').textContent = graspDetectMsg;
   if (graspDetecting) {
-    box.innerHTML = '<span class="target-empty">正在识别当前画面，请稍候…</span>';
-    renderCameraDetections();
-    return;
-  }
-  if (!graspTargets.length) {
-    box.innerHTML = '<span class="target-empty">未识别到元件，请摆放好元件后点击「刷新识别」</span>';
+    // 识别中：6 行骨架与最终 6 行目标列表同尺寸
+    box.innerHTML = '';
+    for (let i = 0; i < 6; i++) {
+      const sk = document.createElement('div');
+      sk.className = 'sk sk-row-item';
+      sk.setAttribute('aria-hidden', 'true');
+      box.appendChild(sk);
+    }
     renderCameraDetections();
     return;
   }
   const active = !!(state && state.grasp && state.grasp.active);
   box.innerHTML = '';
-  graspTargets.forEach((t) => {
+  for (let i = 1; i <= 6; i++) {
+    const t = graspTargets.find((x) => x.id === i);
+    if (!t) {
+      const row = document.createElement('div');
+      row.className = 'target-row empty';
+      row.innerHTML = `<span class="idx">${i}</span><span class="cls">—</span><span class="coord">—</span>`;
+      box.appendChild(row);
+      continue;
+    }
     const btn = document.createElement('button');
-    btn.className = 'target-btn' + (selectedTarget === t.id ? ' selected' : '');
-    btn.dataset.id = t.id;
+    btn.type = 'button';
+    btn.className = 'target-row' + (selectedTarget === t.id ? ' selected' : '');
     btn.disabled = active || graspDetecting;
-    btn.title = `目标 #${t.id} ${t.class_label}：世界坐标 (${t.x.toFixed(4)}, ${t.y.toFixed(4)}) → ${t.place_label}`;
-    btn.innerHTML = `<span class="tid">${t.id}. ${escapeHtml(t.class_label)}</span>`
-      + `<span class="tsub">(${t.x.toFixed(3)}, ${t.y.toFixed(3)})</span>`;
+    btn.title = `目标 #${t.id} ${t.class_label}：(${t.x.toFixed(4)}, ${t.y.toFixed(4)}) → ${t.place_label}`;
+    btn.innerHTML = `<span class="idx">${t.id}</span><span class="cls">${escapeHtml(t.class_label)}</span>`
+      + `<span class="coord">${t.x.toFixed(3)}, ${t.y.toFixed(3)}</span>`;
     btn.addEventListener('click', () => selectGraspTarget(t.id));
     box.appendChild(btn);
-  });
+  }
   renderCameraDetections();
 }
 
@@ -429,14 +522,16 @@ function selectGraspTarget(id) {
   selectedTarget = id;
   renderGraspTargets();
   updateGraspTargetInfo();
-  log(`已选择 目标 #${t.id}（${t.class_label}）：世界坐标 (${t.x.toFixed(4)}, ${t.y.toFixed(4)}) → ${t.place_label}`);
+  log(`已选择目标 #${t.id} ${t.class_label}，坐标 ${t.x.toFixed(3)}, ${t.y.toFixed(3)}`);
 }
 
 function updateGraspTargetInfo() {
+  const info = $('grasp-target-info');
   const t = graspTargets.find((x) => x.id === selectedTarget);
-  $('grasp-target-info').textContent = t
-    ? `${t.label} · ${t.class_label} · (${t.x.toFixed(4)}, ${t.y.toFixed(4)}) → ${t.place_label}`
+  info.textContent = t
+    ? `${t.label} ${t.class_label} · ${t.x.toFixed(3)}, ${t.y.toFixed(3)} → ${t.place_label}`
     : '未选择目标';
+  info.title = info.textContent;
 }
 
 function onGraspState(g) {
@@ -464,25 +559,33 @@ function onGraspState(g) {
 
   const total = g.step_total || 7;
   const step = Math.max(0, Math.min(total, g.step || 0));
-  $('grasp-progress').textContent = `${step}/${total}`;
-  $('grasp-bar').style.width = `${(step / total) * 100}%`;
+  const stepEl = $('grasp-step');
+  stepEl.classList.remove('running', 'ok', 'warn', 'err');
+  let text = '空闲';
   if (active) {
-    $('grasp-step').textContent = `当前步骤 ${step}/${total}：${g.step_label || '准备中'}`;
+    text = `步骤 ${step}/${total} ${g.step_label || '准备中'}`;
+    stepEl.classList.add('running');
   } else if (g.result === 'success') {
-    $('grasp-step').textContent = `✅ ${g.result_text || '抓取完成'}`;
+    text = g.result_text || '抓取完成';
+    stepEl.classList.add('ok');
   } else if (g.result === 'stopped') {
-    $('grasp-step').textContent = `⏹ ${g.result_text || '已停止'}`;
+    text = g.result_text || '已停止';
+    stepEl.classList.add('warn');
   } else if (g.result === 'error') {
-    $('grasp-step').textContent = `❌ ${g.result_text || '抓取失败'}`;
-  } else {
-    $('grasp-step').textContent = '当前步骤：空闲';
-    $('grasp-bar').style.width = '0%';
+    text = g.result_text || '抓取失败';
+    stepEl.classList.add('err');
   }
-  // 一次抓取成功后自动重新识别画面中剩余的元件（等待机械臂停稳）
+  stepEl.textContent = text;
+  stepEl.title = text;
+
+  if (prevResult === 'running' && g.result && g.result !== 'running') {
+    toast(text, g.result === 'success' ? 'ok' : g.result === 'stopped' ? 'warn' : 'err');
+  }
+  // 抓取成功后自动重新识别剩余元件（等待机械臂停稳）
   if (!active && g.result === 'success' && prevResult === 'running') {
     setTimeout(() => {
       if (!graspDetecting && !(state && state.grasp && state.grasp.active)) {
-        detectGraspTargets(true);
+        detectGraspTargets(false);
       }
     }, 600);
   }
@@ -490,18 +593,48 @@ function onGraspState(g) {
 
 function connectEvents() {
   const es = new EventSource('/api/events');
+  es.onopen = () => {
+    if (!sseConnected) {
+      sseConnected = true;
+      renderStatus(state);
+      toast('已重新连接', 'ok');
+    }
+    sseConnected = true;
+  };
   es.onmessage = (ev) => {
+    sseConnected = true;
     try { onState(JSON.parse(ev.data)); } catch (e) { /* ignore */ }
   };
   es.onerror = () => {
-    setChip($('chip-arm'), '连接中断，重连中…', 'bad');
+    if (sseConnected) {
+      sseConnected = false;
+      renderStatus(state);
+    }
   };
+}
+
+// ------------------------------------------------------------ Tab 切换
+function initTabs() {
+  const tabBtns = document.querySelectorAll('.tab-btn');
+  const panes = document.querySelectorAll('.tab-pane');
+  tabBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tab = btn.dataset.tab;
+      tabBtns.forEach((b) => {
+        const on = b === btn;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      panes.forEach((p) => p.classList.toggle('active', p.dataset.pane === tab));
+    });
+  });
 }
 
 // ------------------------------------------------------------ 摄像头交互
 function initCamera() {
   const img = $('camera');
   const marker = $('cam-marker');
+  const camWrap = $('cam-wrap');
   img.addEventListener('click', (e) => {
     const rect = img.getBoundingClientRect();
     const fx = (e.clientX - rect.left) / rect.width;
@@ -511,12 +644,19 @@ function initCamera() {
     marker.style.left = (fx * 100) + '%';
     marker.style.top = (fy * 100) + '%';
     marker.classList.remove('hidden');
-    $('pixel-label').textContent = `像素: (${pickedPixel.u}, ${pickedPixel.v})`;
+    $('pixel-label').textContent = `像素 ${pickedPixel.u}, ${pickedPixel.v}`;
     if (state) updateControlDisabled(state);
   });
-  setInterval(() => {
-    $('cam-fallback').style.display = img.naturalWidth > 0 ? 'none' : 'flex';
-  }, 500);
+  const syncCamSkeleton = () => {
+    const ready = img.naturalWidth > 0;
+    camWrap.classList.toggle('cam-ready', ready);
+    if (!ready) {
+      $('cam-fallback').textContent = (state && state.camera && !state.camera.ok) ? '无画面' : '加载中…';
+    }
+  };
+  img.addEventListener('load', syncCamSkeleton);
+  img.addEventListener('error', syncCamSkeleton);
+  setInterval(syncCamSkeleton, 300);
 }
 
 // ------------------------------------------------------------ 按钮事件
@@ -526,25 +666,34 @@ function initButtons() {
     try {
       const r = await postJSON('/api/teach_point', pickedPixel);
       if (r.ok) {
-        log(`已记录标定点 #${r.count}: 像素(${pickedPixel.u}, ${pickedPixel.v}) ↔ TCP(${r.tcp.map((v) => v.toFixed(4)).join(', ')})`);
+        log(`已记录标定点 #${r.count}，像素 ${pickedPixel.u}, ${pickedPixel.v}，TCP ${r.tcp.map((v) => v.toFixed(4)).join(', ')}`);
+        toast(`已记录标定点 #${r.count}`, 'ok');
       } else {
-        log('⚠️ ' + r.error, 'warn');
+        log(r.error || '记录失败', 'warn');
+        toast(r.error || '记录失败', 'err');
       }
-    } catch (e) { log('⚠️ 记录失败: ' + e.message, 'err'); }
+    } catch (e) {
+      log('记录失败：' + e.message, 'err');
+      toast('记录失败：' + e.message, 'err');
+    }
   });
 
   $('btn-fit').addEventListener('click', async () => {
     try {
       const r = await postJSON('/api/calibrate/fit', {});
       if (r.ok) {
-        log(`✔ 标定拟合完成：${r.n} 点，RMSE=${r.rmse_mm.toFixed(2)}mm，最大误差=${r.max_err_mm.toFixed(2)}mm`);
-        $('calib-info').textContent = `✔ 已标定：${r.n} 点，RMSE ≈ ${r.rmse_mm.toFixed(2)} mm，最大 ${r.max_err_mm.toFixed(2)} mm`;
-        // 标定矩阵已更新，重新识别一次让元件世界坐标立即使用新标定
+        log(`标定完成：${r.n} 点，RMSE ${r.rmse_mm.toFixed(2)} mm，最大误差 ${r.max_err_mm.toFixed(2)} mm`);
+        $('calib-info').textContent = `已标定 ${r.n} 点 · RMSE ${r.rmse_mm.toFixed(2)} mm`;
+        toast('标定完成', 'ok');
         if (!(state && state.grasp && state.grasp.active)) detectGraspTargets(true);
       } else {
-        log('❌ 标定拟合失败: ' + r.error, 'err');
+        log('标定失败：' + r.error, 'err');
+        toast('标定失败：' + r.error, 'err');
       }
-    } catch (e) { log('❌ 标定拟合失败: ' + e.message, 'err'); }
+    } catch (e) {
+      log('标定失败：' + e.message, 'err');
+      toast('标定失败：' + e.message, 'err');
+    }
   });
 
   $('btn-teach-clear').addEventListener('click', async () => {
@@ -552,49 +701,73 @@ function initButtons() {
       await fetch('/api/teach_points', { method: 'DELETE' });
       pickedPixel = null;
       $('cam-marker').classList.add('hidden');
-      $('pixel-label').textContent = '像素: 未选择';
+      $('pixel-label').textContent = '像素 —';
       log('已清空标定点');
-    } catch (e) { log('⚠️ 清空失败: ' + e.message, 'err'); }
+      toast('已清空标定点', 'ok');
+    } catch (e) {
+      log('清空失败：' + e.message, 'err');
+      toast('清空失败：' + e.message, 'err');
+    }
   });
 
   $('btn-grasp-detect').addEventListener('click', () => detectGraspTargets(true));
 
   $('btn-grasp-start').addEventListener('click', async () => {
     if (graspDetecting) {
-      log('⚠️ 正在识别当前画面，请稍候再点击开始抓取', 'warn');
+      toast('正在识别，请稍候', 'warn');
       return;
     }
     if (state && state.grasp && state.grasp.active) {
-      log('⚠️ 已有抓取任务正在执行，请先停止或等待完成', 'warn');
+      toast('抓取进行中', 'warn');
       return;
     }
     if (!selectedTarget || !graspTargets.some((t) => t.id === selectedTarget)) {
-      log('⚠️ 请先选择目标（1–6）再点击开始抓取', 'warn');
-      $('grasp-step').textContent = '请先选择要抓取的元件目标（1–6）';
+      log('未选择目标', 'warn');
+      toast('请先选择目标', 'warn');
+      const stepEl = $('grasp-step');
+      stepEl.classList.remove('running', 'ok', 'warn', 'err');
+      stepEl.classList.add('warn');
+      stepEl.textContent = '请先选择目标';
+      stepEl.title = '请先选择目标';
       return;
     }
     try {
       const r = await postJSON('/api/grasp/start', { target_id: selectedTarget });
       if (!r.ok) {
-        log('⚠️ 抓取未开始：' + r.error, 'warn');
-        $('grasp-step').textContent = '未能开始：' + r.error;
+        const msg = r.error || '抓取未开始';
+        log(msg, 'warn');
+        toast(msg, 'err');
+        const stepEl = $('grasp-step');
+        stepEl.classList.remove('running', 'ok', 'warn', 'err');
+        stepEl.classList.add('err');
+        stepEl.textContent = msg;
+        stepEl.title = msg;
         return;
       }
       $('btn-grasp-stop').disabled = false;
       $('btn-grasp-start').disabled = true;
-      log(`▶ 已启动一键抓取：目标 #${r.target_id}（过程中可点击「停止」中断）`);
+      setGraspStartLoading(true);
+      log(`开始抓取目标 #${r.target_id}`);
+      toast('抓取已启动', 'ok', 1500);
     } catch (e) {
-      log('❌ 启动抓取失败：' + e.message, 'err');
+      log('启动抓取失败：' + e.message, 'err');
+      toast('启动抓取失败：' + e.message, 'err');
     }
   });
 
   $('btn-grasp-stop').addEventListener('click', async () => {
     try {
       const r = await postJSON('/api/grasp/stop', {});
-      if (r.ok) log('⏹ 已发送停止指令，正在中断动作…', 'warn');
-      else log('⚠️ ' + r.error, 'warn');
+      if (r.ok) {
+        log('停止指令已发送', 'warn');
+        toast('停止指令已发送', 'warn');
+      } else {
+        log(r.error, 'warn');
+        toast(r.error, 'warn');
+      }
     } catch (e) {
-      log('❌ 停止失败：' + e.message, 'err');
+      log('停止失败：' + e.message, 'err');
+      toast('停止失败：' + e.message, 'err');
     }
   });
 
@@ -603,9 +776,17 @@ function initButtons() {
   $('btn-home').addEventListener('click', async () => {
     try {
       const r = await postJSON('/api/home', {});
-      if (r.ok) log('回初始位: ' + JSON.stringify(r.joints));
-      else log('⚠️ ' + r.error, 'warn');
-    } catch (e) { log('⚠️ 回初始位失败: ' + e.message, 'err'); }
+      if (r.ok) {
+        log('已回初始位');
+        toast('已回初始位', 'ok');
+      } else {
+        log(r.error || '复位失败', 'warn');
+        toast(r.error || '复位失败', 'err');
+      }
+    } catch (e) {
+      log('复位失败：' + e.message, 'err');
+      toast('复位失败：' + e.message, 'err');
+    }
   });
 
   document.querySelectorAll('.step-btn').forEach((btn) => {
@@ -617,10 +798,24 @@ function initButtons() {
   });
 
   $('btn-estop').addEventListener('click', async () => {
-    try { await postJSON('/api/estop', {}); log('⛔ 已急停', 'err'); } catch (e) { log('急停失败: ' + e.message, 'err'); }
+    try {
+      await postJSON('/api/estop', {});
+      log('已急停', 'err');
+      toast('已急停', 'err');
+    } catch (e) {
+      log('急停失败：' + e.message, 'err');
+      toast('急停失败：' + e.message, 'err');
+    }
   });
   $('btn-estop-clear').addEventListener('click', async () => {
-    try { await postJSON('/api/estop/clear', {}); log('已解除急停'); } catch (e) { log('解除失败: ' + e.message, 'err'); }
+    try {
+      await postJSON('/api/estop/clear', {});
+      log('已解除急停');
+      toast('已解除急停', 'ok');
+    } catch (e) {
+      log('解除急停失败：' + e.message, 'err');
+      toast('解除急停失败：' + e.message, 'err');
+    }
   });
 }
 
@@ -630,13 +825,19 @@ async function doStep(dx, dy) {
   try {
     const r = await postJSON('/api/step', { dx, dy, hover_mm });
     if (!r.ok) {
-      log('⚠️ 步进失败: ' + (r.error || ''), 'warn');
+      const msg = r.error || '步进失败';
+      log(msg, 'warn');
+      toast(msg, 'err');
       return;
     }
-    log(`步进 → 目标 (${r.target[0].toFixed(4)}, ${r.target[1].toFixed(4)}) 悬停${hover_mm}mm 关节 [${r.joints.join(', ')}]` +
-      (r.clipped ? ' ⚠️ 关节超限已截断' : '') + (r.notice ? ' · ' + r.notice : ''), r.clipped || r.notice ? 'warn' : '');
+    const clipped = !!r.clipped;
+    log(`步进完成：目标 (${r.target[0].toFixed(4)}, ${r.target[1].toFixed(4)})，悬停 ${hover_mm} mm，关节 [${r.joints.join(', ')}]`
+      + (clipped ? '，关节超限已截断' : '') + (r.notice ? '，' + r.notice : ''), clipped || r.notice ? 'warn' : 'ok');
+    if (clipped) toast('关节超限，已截断', 'warn');
+    else if (r.notice) toast(r.notice, 'warn');
   } catch (e) {
-    log('⚠️ 步进请求失败: ' + e.message, 'err');
+    log('步进请求失败：' + e.message, 'err');
+    toast('步进请求失败：' + e.message, 'err');
   }
 }
 
@@ -644,22 +845,37 @@ async function doIk(execute) {
   const x = parseFloat($('ik-x').value);
   const y = parseFloat($('ik-y').value);
   const z = parseFloat($('ik-z').value);
-  if (![x, y, z].every(Number.isFinite)) { log('⚠️ 请输入有效的 x, y, z 数值', 'warn'); return; }
+  if (![x, y, z].every(Number.isFinite)) {
+    log('请输入有效的 X Y Z 数值', 'warn');
+    toast('请输入有效的 X Y Z 数值', 'warn');
+    return;
+  }
   $('ik-result').textContent = '解算中…';
   try {
     const r = await postJSON('/api/ik', { x, y, z, execute });
     if (!r.ok) {
-      $('ik-result').textContent = '❌ ' + (r.error || '解算失败');
-      log('❌ IK 失败: ' + r.error, 'err');
+      const msg = r.error || '解算失败';
+      $('ik-result').textContent = msg;
+      $('ik-result').title = msg;
+      log('IK 解算失败：' + msg, 'err');
+      toast('IK 解算失败：' + msg, 'err');
       return;
     }
     const js = r.joints.map((v) => v.toFixed(1)).join(', ');
-    $('ik-result').textContent = `关节: [${js}]` + (execute ? (r.executed ? ' · 已执行' : ' · ' + (r.message || '执行失败')) : '');
-    log(`${execute ? 'IK 执行' : 'IK 预览'} (${x.toFixed(3)}, ${y.toFixed(3)}, ${z}) → [${js}]` +
-      (r.clipped ? ' ⚠️ 部分关节超限已截断' : '') + (execute && !r.executed ? ' · ' + r.message : ''), r.clipped ? 'warn' : '');
+    const resultText = `关节 [${js}]` + (execute ? (r.executed ? '，已执行' : '，' + (r.message || '执行失败')) : '');
+    $('ik-result').textContent = resultText;
+    $('ik-result').title = resultText;
+    log(`${execute ? 'IK 执行' : 'IK 预览'} (${x.toFixed(3)}, ${y.toFixed(3)}, ${z}) → [${js}]`
+      + (r.clipped ? '，部分关节超限已截断' : '') + (execute && !r.executed ? '，' + r.message : ''), r.clipped ? 'warn' : '');
+    if (execute) {
+      if (r.executed) toast('IK 已执行', 'ok');
+      else toast(r.message || '执行失败', 'err');
+    }
   } catch (e) {
-    $('ik-result').textContent = '❌ ' + e.message;
-    log('❌ IK 请求失败: ' + e.message, 'err');
+    $('ik-result').textContent = e.message;
+    $('ik-result').title = e.message;
+    log('IK 请求失败：' + e.message, 'err');
+    toast('IK 请求失败：' + e.message, 'err');
   }
 }
 
@@ -689,23 +905,25 @@ function onResize() {
 
 // ------------------------------------------------------------ 入口
 async function main() {
+  initTabs();
   buildSliders();
   initCamera();
   initButtons();
+  renderGraspTargets();
+  updateGraspTargetInfo();
   setTimeout(() => detectGraspTargets(false), 400);
   window.addEventListener('resize', onResize);
   connectEvents();
   animate();
-  // 3D 模型加载（完成后隐藏提示）
+  // 3D 模型加载（完成后立即隐藏加载提示）
   try {
     const n = await buildRobot();
-    $('robot-loading').textContent = `URDF 已加载（${n} 个网格）· 模型已就绪`;
-    setTimeout(() => { $('robot-loading').style.display = 'none'; }, 1500);
-    log(`3D 数字孪生已加载：${n} 个 STL 网格`);
+    $('robot-loading').style.display = 'none';
+    log(`模型已加载：${n} 个网格`);
   } catch (e) {
-    $('robot-loading').textContent = '3D 模型加载失败: ' + e.message;
-    $('robot-loading').style.color = '#ff8a9a';
-    log('❌ 3D 模型加载失败: ' + e.message, 'err');
+    $('robot-loading').textContent = '模型加载失败';
+    log('模型加载失败：' + e.message, 'err');
+    toast('模型加载失败：' + e.message, 'err');
   }
 }
 
