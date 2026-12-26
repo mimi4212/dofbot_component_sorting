@@ -146,7 +146,8 @@ GRIPPER_CONFIG = {
         "min_open": 110,
         "max_open": 130,
         "pregrasp_open": 30,     # 宽开下降到台面附近闭合（大而高的元件）
-        "grasp_drop_mm": 2
+        "grasp_drop_mm": 2,
+        "auto_retry": True       # 仅按“抬起后变松(滑脱)”判失败；空夹时读回与夹住相近无法区分，不误判
     },
     # 电容
     "capacitor": {
@@ -188,7 +189,8 @@ GRIPPER_CONFIG = {
         "max_open": 155,
         "pregrasp_open": 110,
         "grasp_drop_mm": -15,
-        "auto_retry": True     # 抬起后读回仍≈闭合到底 → 判定空夹，向机械臂方向内移后重试一次
+        "auto_retry": True,    # 抬起后读回仍≈闭合到底 → 判定空夹，向机械臂方向内移后重试一次
+        "empty_check": True
     },
     # 开关2（同上：预张 110° + 抬高 15mm + 闭合 155° 加力）
     "switch2": {
@@ -199,7 +201,8 @@ GRIPPER_CONFIG = {
         "max_open": 155,
         "pregrasp_open": 110,
         "grasp_drop_mm": -15,
-        "auto_retry": True
+        "auto_retry": True,
+        "empty_check": True
 },
     # 未知元件
     "default": {
@@ -228,9 +231,9 @@ APPROACH_BLEND=0.8
 _DROP_ENV = os.environ.get("DOFBOT_GRASP_DROP_MM")
 GRASP_DROP_MM = float(_DROP_ENV) if _DROP_ENV not in (None, "") else None
 # 抓取点径向微调（毫米，正=朝机械臂方向/向里平移，负=向外）：用于修正夹持点整体偏外侧的问题
-GRASP_TRIM_MM = float(os.environ.get("DOFBOT_GRASP_TRIM_MM", "6"))
+GRASP_TRIM_MM = float(os.environ.get("DOFBOT_GRASP_TRIM_MM", "8"))
 # 开关空夹重试时额外向里平移的距离（毫米）
-RETRY_INWARD_MM = float(os.environ.get("DOFBOT_RETRY_INWARD_MM", "6"))
+RETRY_INWARD_MM = float(os.environ.get("DOFBOT_RETRY_INWARD_MM", "4"))
 # 舵机闭环：读实际角度并迭代修正，使真实指尖到达目标点
 CLOSED_LOOP_ENABLED=True
 CLOSED_LOOP_TOL_MM=2.5
@@ -421,7 +424,7 @@ def grab_component(arm, init_joints, target_joints, place_joints, gripper_open_a
         print(f"   3/7 闭合夹爪抓取（角度：{gripper_close_angle}°）...")
         arm.Arm_serial_servo_write(6, gripper_close_angle, GRIPPER_SPEED)
         sleep(GRIPPER_SPEED / 1000.0 + 0.3)
-        _report_grip(arm, gripper_close_angle, "闭合后")
+        g_close = _report_grip(arm, gripper_close_angle, "闭合后")
         print("   4/7 抬起并回到初始位...")
         arm.Arm_serial_servo_write6_array(wp + [gripper_close_angle], LIFT_SPEED)
         sleep(LIFT_SPEED / 1000.0 + 0.2)
@@ -430,9 +433,15 @@ def grab_component(arm, init_joints, target_joints, place_joints, gripper_open_a
         sleep(MOVE_SPEED / 1000.0 + 0.2)
         g_lift = _report_grip(arm, gripper_close_angle, "抬起后")
         held = True
-        if cfg.get("auto_retry") and g_lift is not None and g_lift >= gripper_close_angle - 3:
-            held = False
-            print("   ⚠️ 抬起后读回≈闭合到底，判定为空夹：跳过放置，内移目标后重试")
+        if cfg.get("auto_retry"):
+            slipped = (g_lift is not None and g_close is not None and g_lift - g_close >= 5)
+            empty = (cfg.get("empty_check") and g_lift is not None and g_lift >= gripper_close_angle - 3)
+            if slipped:
+                held = False
+                print("   ⚠️ 抬起后夹爪明显变松（滑脱/掉落）：跳过放置，内移目标后重试")
+            elif empty:
+                held = False
+                print("   ⚠️ 抬起后读回≈闭合到底，判定为空夹：跳过放置，内移目标后重试")
         if held:
             print("   5/7 移动到放置位置...")
             move_to_joints_accurate(arm, [place_joints[0], place_joints[1], place_joints[2],
