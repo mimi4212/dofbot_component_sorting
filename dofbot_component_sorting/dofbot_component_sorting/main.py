@@ -3,6 +3,7 @@
 
 import os
 import sys
+import math
 import time
 import cv2 as cv
 import numpy as np
@@ -205,8 +206,12 @@ GRIPPER_SPEED=800
 LIFT_SPEED=1000
 # 初始位->目标位的关节插值比例，取 80% 处作为悬空过渡位（尖端约在台面上方 3.5cm）
 APPROACH_BLEND=0.8
-# 抓取下压补偿（毫米）：IK 关节对应“模型尖端 z=0”，实测真实指尖比模型高多少就压多少
-GRASP_DROP_MM=float(os.environ.get("DOFBOT_GRASP_DROP_MM", "10"))
+# 抓取下压补偿（毫米）：标定点 FK 显示台面模型 z≈-1.5mm，尖端目标取 -2mm 轻贴台面
+GRASP_DROP_MM=float(os.environ.get("DOFBOT_GRASP_DROP_MM", "2"))
+# 舵机闭环：读实际角度并迭代修正，使真实指尖到达目标点
+CLOSED_LOOP_ENABLED=True
+CLOSED_LOOP_TOL_MM=2.5
+CLOSED_LOOP_MAX_ITER=3
 # 最多分拣轮次
 MAX_ROUNDS=3
 
@@ -273,6 +278,45 @@ def _blend_joints5(a, b, s):
     return [int(round(float(a[i]) + (float(b[i]) - float(a[i])) * s)) for i in range(5)]
 
 
+def _read_servos5(arm):
+    """读 1~5 号舵机实际角度（度）；任何异常返回 None"""
+    try:
+        vals = [arm.Arm_serial_servo_read(i) for i in range(1, 6)]
+    except Exception:
+        return None
+    if any(v is None for v in vals):
+        return None
+    return [float(v) for v in vals]
+
+
+def move_to_joints_accurate(arm, target5, gripper_angle, time_ms, label=""):
+    """移动到指定 5 关节目标：发送指令后读舵机实际角度，按 FK 误差在关节空间补差，
+    让真实指尖收敛到 fk_tip(target5) 附近（消除舵机下垂/跟踪误差）。
+    读不到实际角度时自动退化为单次开环指令。"""
+    target5 = [float(v) for v in target5]
+    goal = fk_tip(target5)
+    cmd = [int(round(v)) for v in target5]
+    for it in range(CLOSED_LOOP_MAX_ITER + 1):
+        arm.Arm_serial_servo_write6_array(cmd + [int(gripper_angle)], time_ms)
+        sleep(time_ms / 1000.0 + 0.2)
+        if not CLOSED_LOOP_ENABLED:
+            return cmd
+        actual = _read_servos5(arm)
+        if actual is None:
+            print(f"      （{label}）未读到舵机角度，跳过闭环")
+            return cmd
+        tip = fk_tip(actual)
+        err_mm = math.sqrt(sum((goal[k] - tip[k]) ** 2 for k in range(3))) * 1000.0
+        if err_mm <= CLOSED_LOOP_TOL_MM or it == CLOSED_LOOP_MAX_ITER:
+            print(f"      （{label}）闭环结束：实际角{[int(round(v)) for v in actual]} 指尖误差 {err_mm:.1f}mm")
+            return cmd
+        delta = [target5[k] - actual[k] for k in range(5)]
+        print(f"      （{label}）闭环修正#{it + 1}：实际角{[int(round(v)) for v in actual]} "
+              f"误差 {err_mm:.1f}mm，补差 {[round(d, 1) for d in delta]}")
+        cmd = [int(round(max(0.0, min(180.0, cmd[k] + delta[k])))) for k in range(5)]
+    return cmd
+
+
 def grab_component(arm, init_joints, target_joints, place_joints, gripper_open_angle, gripper_close_angle):
     """
     夹取（M2 精确版）
@@ -306,8 +350,7 @@ def grab_component(arm, init_joints, target_joints, place_joints, gripper_open_a
         arm.Arm_serial_servo_write6_array(wp + [GRIPPER_FULL_OPEN], MOVE_SPEED)
         sleep(MOVE_SPEED / 1000.0 + 0.2)
         print("   2/7 下降到抓取位...")
-        arm.Arm_serial_servo_write6_array(tgt + [GRIPPER_FULL_OPEN], DESCEND_SPEED)
-        sleep(DESCEND_SPEED / 1000.0 + 0.2)
+        move_to_joints_accurate(arm, base5, GRIPPER_FULL_OPEN, DESCEND_SPEED, "下降抓取位")
         print(f"   3/7 闭合夹爪抓取（角度：{gripper_close_angle}°）...")
         arm.Arm_serial_servo_write(6, gripper_close_angle, GRIPPER_SPEED)
         sleep(GRIPPER_SPEED / 1000.0 + 0.2)
@@ -318,15 +361,9 @@ def grab_component(arm, init_joints, target_joints, place_joints, gripper_open_a
             [int(round(v)) for v in home5] + [gripper_close_angle], MOVE_SPEED)
         sleep(MOVE_SPEED / 1000.0 + 0.2)
         print("   5/7 移动到放置位置...")
-        arm.Arm_serial_servo_write6_array([
-            int(place_joints[0]),
-            int(place_joints[1]),
-            int(place_joints[2]),
-            int(place_joints[3]),
-            int(place_joints[4]),
-            gripper_close_angle
-        ], MOVE_SPEED)
-        sleep(MOVE_SPEED / 1000.0 + 0.2)
+        move_to_joints_accurate(arm, [place_joints[0], place_joints[1], place_joints[2],
+                                      place_joints[3], place_joints[4]],
+                                gripper_close_angle, MOVE_SPEED, "放置位")
         print("   6/7 张开夹爪放置...")
         arm.Arm_serial_servo_write(6, GRIPPER_FULL_OPEN, GRIPPER_SPEED)
         sleep(GRIPPER_SPEED / 1000.0 + 0.2)

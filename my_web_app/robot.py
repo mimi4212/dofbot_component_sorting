@@ -315,6 +315,20 @@ class ArmService:
         return max(lo, min(hi, angle))
 
     # ---------- 外部接口 ----------
+    def read_actual5(self):
+        """读取 1~5 号舵机实际角度（度）。忙/未就绪/急停/读取失败返回 None"""
+        with self.lock:
+            if (self.arm is None or self.moving or self.estop
+                    or self._jobs or self._pending_jog is not None):
+                return None
+            try:
+                vals = [self.arm.Arm_serial_servo_read(i) for i in range(1, 6)]
+            except Exception:  # noqa: BLE001
+                return None
+        if any(v is None for v in vals):
+            return None
+        return [float(v) for v in vals]
+
     def jog(self, servo_id, angle, time_ms=JOG_TIME_MS):
         """点动单个舵机（拖动滑条用）。返回 (ok, msg)"""
         with self.lock:
@@ -406,6 +420,15 @@ class ArmService:
                     self.joints = joints
                     self.tcp = fk_tip(joints[:5])
                 sleep(time_ms / 1000.0)
+                # 读回舵机实际角度，用真实姿态更新状态（消除下垂/跟踪误差导致的漂移）
+                try:
+                    act = [self.arm.Arm_serial_servo_read(i) for i in range(1, 6)]
+                    if all(v is not None for v in act):
+                        with self.lock:
+                            self.joints = [int(round(v)) for v in act] + [joints[5]]
+                            self.tcp = fk_tip(act)
+                except Exception:  # noqa: BLE001
+                    pass
             except Exception as e:  # noqa: BLE001
                 with self.lock:
                     self.error = "舵机指令失败: %s" % e

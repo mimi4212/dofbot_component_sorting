@@ -401,12 +401,30 @@ def api_teach_point():
     except (TypeError, ValueError):
         return jsonify({"ok": False, "error": "像素坐标无效"})
     with arm.lock:
-        tcp = [round(val, 5) for val in arm.tcp]
-        joints = list(arm.joints)
+        cmd_tcp = [round(val, 5) for val in arm.tcp]
+        cmd_joints = list(arm.joints)
+    # 优先用舵机实际角度算 TCP（消除舵机下垂/跟踪误差）；读不到时退回指令角
+    actual5 = arm.read_actual5()
+    if actual5 is not None:
+        tcp = [round(val, 5) for val in robot.fk_tip(actual5)]
+        joints = [int(round(v)) for v in actual5] + [int(round(cmd_joints[5]))]
+        source = "actual"
+    else:
+        tcp = cmd_tcp
+        joints = cmd_joints
+        source = "cmd"
     points = load_teach_points()
-    points.append({"u": round(u, 2), "v": round(v, 2), "tcp": tcp, "joints": joints, "ts": time.time()})
+    points.append({
+        "u": round(u, 2), "v": round(v, 2),
+        "tcp": tcp, "joints": joints,
+        "cmd_tcp": cmd_tcp, "cmd_joints": cmd_joints,
+        "source": source, "ts": time.time(),
+    })
     save_teach_points(points)
-    return jsonify({"ok": True, "count": len(points), "tcp": tcp})
+    print(f"📍 记录标定点 #{len(points)} 像素({u:.0f},{v:.0f}) -> TCP({tcp[0]:.4f},{tcp[1]:.4f}) "
+          f"[{'实际舵机角' if source == 'actual' else '指令角'}] 指令TCP({cmd_tcp[0]:.4f},{cmd_tcp[1]:.4f})")
+    return jsonify({"ok": True, "count": len(points), "tcp": tcp, "cmd_tcp": cmd_tcp,
+                    "source": source, "actual5": actual5})
 
 
 @app.route("/api/calibrate/fit", methods=["POST"])
