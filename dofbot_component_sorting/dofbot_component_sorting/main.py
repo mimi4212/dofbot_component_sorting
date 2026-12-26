@@ -178,7 +178,8 @@ GRIPPER_CONFIG = {
         "pregrasp_open": 30,
         "grasp_drop_mm": 2
     },
-    # 开关1（矮小圆按钮开关：必须预张 120° 再下降，闭合才不往前扫跑；抬高 15mm 防戳台面）
+    # 开关1（矮小圆按钮开关：必须预张 120° 再下降，闭合才不往前扫跑；抬高 11mm 防戳台面，
+    #          -15 时夹住位置偏靠指根，-11 让元件更靠近指腹/指尖，夹得更稳）
     "switch1": {
         "base_angle": 30,
         "pixel_coeff": 0.22,
@@ -186,9 +187,9 @@ GRIPPER_CONFIG = {
         "min_open": 120,
         "max_open": 155,
         "pregrasp_open": 120,
-        "grasp_drop_mm": -15
+        "grasp_drop_mm": -11
     },
-    # 开关2（同上：预张 120° + 抬高 15mm + 闭合 155° 加力）
+    # 开关2（同上：预张 120° + 抬高 11mm + 闭合 155° 加力）
     "switch2": {
         "base_angle": 30,
         "pixel_coeff": 0.18,
@@ -196,7 +197,7 @@ GRIPPER_CONFIG = {
         "min_open": 120,
         "max_open": 155,
         "pregrasp_open": 120,
-        "grasp_drop_mm": -15
+        "grasp_drop_mm": -11
 },
     # 未知元件
     "default": {
@@ -217,7 +218,7 @@ MOVE_SPEED=2500
 # 下降/夹爪/抬起 速度（毫秒，越小越快）
 DESCEND_SPEED=1200
 GRIPPER_SPEED=1200
-LIFT_SPEED=1000
+LIFT_SPEED=1500
 # 初始位->目标位的关节插值比例，取 80% 处作为悬空过渡位（尖端约在台面上方 3.5cm）
 APPROACH_BLEND=0.8
 # 抓取高度补偿（毫米）：正=下压，负=抬高。默认按元件类别在 GRIPPER_CONFIG 的 grasp_drop_mm 配置；
@@ -310,7 +311,7 @@ def _report_grip(arm, close_angle, stage):
         print(f"      （{stage}）夹爪舵机读回失败")
         return None
     if g >= close_angle - 3:
-        print(f"      （{stage}）夹爪读回 {g:.0f}°（指令 {close_angle}°）⚠️ 闭合到底，疑似未夹到")
+        print(f"      （{stage}）夹爪读回 {g:.0f}°（指令 {close_angle}°）⚠️ 接近闭合到底（可能未夹到或夹得偏浅）")
     else:
         print(f"      （{stage}）夹爪读回 {g:.0f}°（指令 {close_angle}°）✅ 被挡住，已夹到")
     return g
@@ -364,7 +365,7 @@ def grab_component(arm, init_joints, target_joints, place_joints, gripper_open_a
           → 闭合夹爪 → 过渡位 → 初始位 → 放置位 → 张开 → 初始位
     每类元件的预张角/高度补偿在 GRIPPER_CONFIG 的 pregrasp_open / grasp_drop_mm 配置：
       - 电池等大件：全开 30° 下降到台面附近闭合（grasp_drop_mm 正=下压）
-      - 开关等矮小件：预张 120° 再下降、抬高 15mm，闭合时只做小行程夹紧，避免指头前伸把元件扫跑
+      - 开关等矮小件：预张 120° 再下降、抬高 11mm，闭合时只做小行程夹紧，避免指头前伸把元件扫跑
     """
     cfg = GRIPPER_CONFIG.get(cls_name, GRIPPER_CONFIG["default"])
     pregrasp_open = int(cfg.get("pregrasp_open", GRIPPER_FULL_OPEN))
