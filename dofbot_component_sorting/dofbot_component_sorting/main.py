@@ -192,7 +192,7 @@ GRIPPER_CONFIG = {
         "auto_retry": True,    # 抬起后读回仍≈闭合到底 → 判定空夹，向机械臂方向内移后重试一次
         "empty_check": True
     },
-    # 开关2（同上：预张 110° + 抬高 15mm + 闭合 155° 加力）
+    # 开关2（扁平薄型开关：抬高 15mm 时指尖只到它顶面、夹空；改为抬高 6mm 让指尖落到两侧）
     "switch2": {
         "base_angle": 30,
         "pixel_coeff": 0.18,
@@ -200,7 +200,7 @@ GRIPPER_CONFIG = {
         "min_open": 120,
         "max_open": 155,
         "pregrasp_open": 110,
-        "grasp_drop_mm": -15,
+        "grasp_drop_mm": -6,
         "auto_retry": True,
         "empty_check": True
 },
