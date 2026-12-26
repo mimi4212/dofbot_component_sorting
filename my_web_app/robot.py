@@ -219,38 +219,75 @@ def load_calibration():
 
 
 def fit_homography(points):
-    """由标定点（像素 u,v ↔ 世界 x,y）拟合仿射模型，返回 {'H', 'rmse_mm', 'max_err_mm', 'n'}
+    """由标定点（像素 u,v ↔ 世界 x,y）拟合像素→世界模型，返回 {'H', 'rmse_mm', 'max_err_mm', 'n'}
 
-    说明：标定点常集中在较窄区域，8 参数全单应会过拟合、区域外推时坐标爆炸；
-    这里用 6 参数仿射（等价于 H 末行 [0,0,1]），外推稳定。
+    点数 >= 10 时使用 8 参数透视单应（相机斜视台面，边缘存在透视/畸变，单应比仿射更准）；
+    点数不足（如仅 4~8 点集中在中间）时退回 6 参数仿射（H 末行 [0,0,1]），避免外推爆炸。
     """
     import numpy as np
 
     if len(points) < 3:
         raise ValueError("至少需要 3 个标定点（当前 %d 个）" % len(points))
-    A = np.array([[p["u"], p["v"], 1.0] for p in points], dtype=np.float64)
+    uv = np.array([[p["u"], p["v"]] for p in points], dtype=np.float64)
     dst = np.array([[p["tcp"][0], p["tcp"][1]] for p in points], dtype=np.float64)
-    sol, _, _, _ = np.linalg.lstsq(A, dst, rcond=None)
-    if not np.all(np.isfinite(sol)):
-        raise ValueError("标定拟合失败（标定点可能共线，请分散摆放）")
-    # sol 形状为 (3,2)：sol[k][j] = 第 k 个输入基(u,v,1) 对第 j 个输出(x,y) 的系数
-    # H 的行是输出维度：x = H[0]·[u,v,1]，y = H[1]·[u,v,1]
-    H = np.array(
-        [
-            [sol[0][0], sol[1][0], sol[2][0]],
-            [sol[0][1], sol[1][1], sol[2][1]],
-            [0.0, 0.0, 1.0],
-        ],
-        dtype=np.float64,
-    )
-    pred = A @ sol
+
+    if len(points) >= 10:
+        # 透视单应（h33=1）：
+        # x = (h0*u + h1*v + h2) / (h6*u + h7*v + 1)
+        # y = (h3*u + h4*v + h5) / (h6*u + h7*v + 1)
+        u, v = uv[:, 0], uv[:, 1]
+        x, y = dst[:, 0], dst[:, 1]
+        z = np.zeros_like(u)
+        o = np.ones_like(u)
+        A = np.vstack(
+            [
+                np.column_stack([u, v, o, z, z, z, -u * x, -v * x]),
+                np.column_stack([z, z, z, u, v, o, -u * y, -v * y]),
+            ]
+        )
+        b = np.concatenate([x, y])
+        h, _, _, _ = np.linalg.lstsq(A, b, rcond=None)
+        if not np.all(np.isfinite(h)):
+            raise ValueError("标定拟合失败（标定点可能共线，请分散摆放）")
+        H = np.array(
+            [
+                [h[0], h[1], h[2]],
+                [h[3], h[4], h[5]],
+                [h[6], h[7], 1.0],
+            ],
+            dtype=np.float64,
+        )
+        w = H[2, 0] * u + H[2, 1] * v + H[2, 2]
+        if np.any(np.abs(w) < 1e-6):
+            raise ValueError("单应拟合结果退化（w 接近 0），请检查标定点")
+        px = (H[0, 0] * u + H[0, 1] * v + H[0, 2]) / w
+        py = (H[1, 0] * u + H[1, 1] * v + H[1, 2]) / w
+        pred = np.column_stack([px, py])
+        model = "homography"
+    else:
+        A = np.column_stack([uv[:, 0], uv[:, 1], np.ones(len(points))])
+        sol, _, _, _ = np.linalg.lstsq(A, dst, rcond=None)
+        if not np.all(np.isfinite(sol)):
+            raise ValueError("标定拟合失败（标定点可能共线，请分散摆放）")
+        # sol 形状为 (3,2)：sol[k][j] = 第 k 个输入基(u,v,1) 对第 j 个输出(x,y) 的系数
+        H = np.array(
+            [
+                [sol[0][0], sol[1][0], sol[2][0]],
+                [sol[0][1], sol[1][1], sol[2][1]],
+                [0.0, 0.0, 1.0],
+            ],
+            dtype=np.float64,
+        )
+        pred = A @ sol
+        model = "affine"
+
     err = np.linalg.norm(pred - dst, axis=1) * 1000.0
     result = {
         "H": H.tolist(),
         "rmse_mm": float(np.sqrt(np.mean(err ** 2))),
         "max_err_mm": float(np.max(err)),
         "n": int(len(points)),
-        "model": "affine",
+        "model": model,
         "ts": time.time(),
     }
     return result
