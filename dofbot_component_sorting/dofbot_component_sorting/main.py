@@ -149,41 +149,41 @@ GRIPPER_CONFIG = {
         "grasp_drop_mm": 2,
         "auto_retry": True       # 仅按“抬起后变松(滑脱)”判失败；空夹时读回与夹住相近无法区分，不误判
     },
-    # 电容（待实测：按小/薄件通用策略预设：预张 110°、抬高 6mm、闭合 150°，空夹自动重试）
+    # 电容（黑色立式电解电容 Ø≈21mm 高≈47mm：全开 30° 下降闭合时指头前扫会把圆柱推走，
+    #       实测夹空/推倒；改为像开关一样预张 105° 再下降、抬高 12mm，闭合 155° 加力）
     "capacitor": {
         "base_angle": 30,
         "pixel_coeff": 0.32,
-        "close_angle": 150,
+        "close_angle": 155,
         "min_open": 135,
-        "max_open": 150,
-        "pregrasp_open": 110,
-        "grasp_drop_mm": -6,
+        "max_open": 155,
+        "pregrasp_open": 105,
+        "grasp_drop_mm": -12,
         "auto_retry": True,
         "empty_check": True
     },
-    # 水泥电阻（待实测：预设同小件策略，闭合 150°）
+    # 水泥电阻（长条大块卧放，宽≈39mm 高≈10mm：实测全开 30°低抓 + 闭合 143° 可夹起，
+    #             只按“抬起后变松”判滑脱，不做空夹判重避免误判）
     "cement_resistor": {
         "base_angle": 30,
         "pixel_coeff": 0.28,
-        "close_angle": 150,
+        "close_angle": 143,
         "min_open": 120,
-        "max_open": 150,
-        "pregrasp_open": 110,
-        "grasp_drop_mm": -6,
-        "auto_retry": True,
-        "empty_check": True
+        "max_open": 143,
+        "pregrasp_open": 30,
+        "grasp_drop_mm": 2,
+        "auto_retry": True
     },
-    # 继电器（待实测：预设同小件策略，闭合 150°）
+    # 继电器（黑色方块立放 ≈25mm：实测全开 30°低抓 + 闭合 147° 可夹起，同电池策略）
     "relay": {
         "base_angle": 30,
         "pixel_coeff": 0.15,
-        "close_angle": 150,
+        "close_angle": 147,
         "min_open": 125,
-        "max_open": 150,
-        "pregrasp_open": 110,
-        "grasp_drop_mm": -6,
-        "auto_retry": True,
-        "empty_check": True
+        "max_open": 147,
+        "pregrasp_open": 30,
+        "grasp_drop_mm": 2,
+        "auto_retry": True
     },
     # 开关1（矮小圆按钮开关：预张 110° 再下降，留出对位余量防指头压到元件；
     #          抬高 15mm 防戳台面；闭合 155° 加力。120° 开口偏窄，位置有偏差时会推走元件）
