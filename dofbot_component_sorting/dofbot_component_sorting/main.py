@@ -174,13 +174,14 @@ GRIPPER_CONFIG = {
         "grasp_drop_mm": 2,
         "auto_retry": True
     },
-    # 继电器（黑色方块立放 ≈25mm：实测全开 30°低抓 + 闭合 147° 可夹起，同电池策略）
+    # 继电器（黑色方块立放 ≈25mm：全开 30°低抓可夹到，但 147° 时读回 145° 仅挡住 2° 偏浅，
+    #         第 1 轮曾在搬运中滑落；闭合角加到 152° 加力夹稳）
     "relay": {
         "base_angle": 30,
         "pixel_coeff": 0.15,
-        "close_angle": 147,
+        "close_angle": 152,
         "min_open": 125,
-        "max_open": 147,
+        "max_open": 152,
         "pregrasp_open": 30,
         "grasp_drop_mm": 2,
         "auto_retry": True
