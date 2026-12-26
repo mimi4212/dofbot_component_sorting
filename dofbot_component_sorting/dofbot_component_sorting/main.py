@@ -187,7 +187,8 @@ GRIPPER_CONFIG = {
         "min_open": 120,
         "max_open": 155,
         "pregrasp_open": 110,
-        "grasp_drop_mm": -15
+        "grasp_drop_mm": -15,
+        "auto_retry": True     # 抬起后读回仍≈闭合到底 → 判定空夹，向机械臂方向内移后重试一次
     },
     # 开关2（同上：预张 110° + 抬高 15mm + 闭合 155° 加力）
     "switch2": {
@@ -197,7 +198,8 @@ GRIPPER_CONFIG = {
         "min_open": 120,
         "max_open": 155,
         "pregrasp_open": 110,
-        "grasp_drop_mm": -15
+        "grasp_drop_mm": -15,
+        "auto_retry": True
 },
     # 未知元件
     "default": {
@@ -225,6 +227,10 @@ APPROACH_BLEND=0.8
 # 如设置环境变量 DOFBOT_GRASP_DROP_MM 则全局强制覆盖（便于现场快速试高度）。
 _DROP_ENV = os.environ.get("DOFBOT_GRASP_DROP_MM")
 GRASP_DROP_MM = float(_DROP_ENV) if _DROP_ENV not in (None, "") else None
+# 抓取点径向微调（毫米，正=朝机械臂方向/向里平移，负=向外）：用于修正夹持点整体偏外侧的问题
+GRASP_TRIM_MM = float(os.environ.get("DOFBOT_GRASP_TRIM_MM", "4"))
+# 开关空夹重试时额外向里平移的距离（毫米）
+RETRY_INWARD_MM = float(os.environ.get("DOFBOT_RETRY_INWARD_MM", "6"))
 # 舵机闭环：读实际角度并迭代修正，使真实指尖到达目标点
 CLOSED_LOOP_ENABLED=True
 CLOSED_LOOP_TOL_MM=2.5
@@ -328,6 +334,16 @@ def _read_servos5(arm):
     return [float(v) for v in vals]
 
 
+def apply_grasp_trim(x, y, trim_mm):
+    """把抓取目标点沿“指向机械臂基座原点”的径向平移 trim_mm（正=向里/朝机械臂，负=向外）"""
+    if abs(trim_mm) < 0.01:
+        return x, y
+    r = math.hypot(x, y)
+    if r < 1e-6:
+        return x, y
+    return x - x / r * trim_mm / 1000.0, y - y / r * trim_mm / 1000.0
+
+
 def move_to_joints_accurate(arm, target5, gripper_angle, time_ms, label=""):
     """移动到指定 5 关节目标：发送指令后读舵机实际角度，按 FK 误差在关节空间补差，
     让真实指尖收敛到 fk_tip(target5) 附近（消除舵机下垂/跟踪误差）。
@@ -412,20 +428,29 @@ def grab_component(arm, init_joints, target_joints, place_joints, gripper_open_a
         arm.Arm_serial_servo_write6_array(
             [int(round(v)) for v in home5] + [gripper_close_angle], MOVE_SPEED)
         sleep(MOVE_SPEED / 1000.0 + 0.2)
-        _report_grip(arm, gripper_close_angle, "抬起后")
-        print("   5/7 移动到放置位置...")
-        move_to_joints_accurate(arm, [place_joints[0], place_joints[1], place_joints[2],
-                                      place_joints[3], place_joints[4]],
-                                gripper_close_angle, MOVE_SPEED, "放置位")
-        print("   6/7 张开夹爪放置...")
-        arm.Arm_serial_servo_write(6, GRIPPER_FULL_OPEN, GRIPPER_SPEED)
-        sleep(GRIPPER_SPEED / 1000.0 + 0.2)
+        g_lift = _report_grip(arm, gripper_close_angle, "抬起后")
+        held = True
+        if cfg.get("auto_retry") and g_lift is not None and g_lift >= gripper_close_angle - 3:
+            held = False
+            print("   ⚠️ 抬起后读回≈闭合到底，判定为空夹：跳过放置，内移目标后重试")
+        if held:
+            print("   5/7 移动到放置位置...")
+            move_to_joints_accurate(arm, [place_joints[0], place_joints[1], place_joints[2],
+                                          place_joints[3], place_joints[4]],
+                                    gripper_close_angle, MOVE_SPEED, "放置位")
+            print("   6/7 张开夹爪放置...")
+            arm.Arm_serial_servo_write(6, GRIPPER_FULL_OPEN, GRIPPER_SPEED)
+            sleep(GRIPPER_SPEED / 1000.0 + 0.2)
+        else:
+            print("   5/7 张开夹爪（本次空夹，不放置）...")
+            arm.Arm_serial_servo_write(6, GRIPPER_FULL_OPEN, GRIPPER_SPEED)
+            sleep(GRIPPER_SPEED / 1000.0 + 0.2)
         print("   7/7 回到初始位置...")
         arm.Arm_serial_servo_write6_array(init_joints, MOVE_SPEED)
         sleep(MOVE_SPEED / 1000.0 + 0.2)
 
-        print("   ✅ 夹取完成")
-        return True
+        print("   ✅ 夹取完成" if held else "   ⚠️ 本次未夹到，准备重试")
+        return held
     except Exception as e:
         print(f"   ❌ 夹取过程出错：{e}")
         return False
@@ -529,20 +554,33 @@ def main():
                     # 智能计算该元件的夹爪角度
                     gripper_open_angle, gripper_close_angle = calculate_gripper_angles(name, w, h)
                     
-                    # 调用运动学服务
-                    print("      调用官方运动学解算...")
-                    target_joints = kinematic_client.calculate_joints(x, y)
-                    if not target_joints:
-                        print("      ❌ 跳过")
-                        continue
                     # 检查放置位置
                     if name not in PLACE_POSITIONS:
                         print(f"      ⚠️  未知元件类型，跳过")
                         continue
                     place_joints = PLACE_POSITIONS[name].copy()
-                    
-                    # 执行夹取
-                    if grab_component(arm, init_joints, target_joints, place_joints, gripper_open_angle, gripper_close_angle, cls_name=name):
+
+                    # 执行夹取：抓取点默认沿径向向机械臂方向微调 GRASP_TRIM_MM；
+                    # 开关类若抬起后读回≈闭合到底（空夹），再内移 RETRY_INWARD_MM 重试一次
+                    max_attempts = 2 if GRIPPER_CONFIG.get(name, {}).get("auto_retry") else 1
+                    ok = False
+                    for attempt in range(max_attempts):
+                        trim = GRASP_TRIM_MM + attempt * RETRY_INWARD_MM
+                        tx, ty = apply_grasp_trim(x, y, trim)
+                        if attempt == 0:
+                            print(f"      抓取目标修正：({x:.4f}, {y:.4f}) → ({tx:.4f}, {ty:.4f})（向里 {trim:.1f}mm）")
+                        else:
+                            print(f"      🔁 第 {attempt+1} 次尝试：累计向里 {trim:.1f}mm，目标 ({tx:.4f}, {ty:.4f})")
+                        print("      调用官方运动学解算...")
+                        target_joints = kinematic_client.calculate_joints(tx, ty)
+                        if not target_joints:
+                            print("      ❌ 运动学解算失败，跳过")
+                            break
+                        ok = grab_component(arm, init_joints, target_joints, place_joints,
+                                            gripper_open_angle, gripper_close_angle, cls_name=name)
+                        if ok:
+                            break
+                    if ok:
                         success_count += 1
                 
                 print(f"\n   📊 本轮分拣完成：成功 {success_count}/{len(components)} 个")
