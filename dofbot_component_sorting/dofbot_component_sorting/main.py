@@ -137,6 +137,17 @@ PLACE_POSITIONS = {
     "switch2": [45, 43, 50, 41, 90, 0]    #右上
 }
 
+# 多放料槽位：每个类别 2 个槽位（主槽 + 备用槽）。备用槽位只把底座 J1 偏转 5°
+#（落点横向错开约 1.5~2cm，仍在各自放料区域内）；同类多件时轮流放置，避免叠在一起。
+PLACE_SLOTS = {
+    "battery": [[135, 43, 50, 41, 90, 0], [130, 43, 50, 41, 90, 0]],
+    "capacitor": [[150, 58, 35, 30, 90, 0], [145, 58, 35, 30, 90, 0]],
+    "cement_resistor": [[170, 65, 28, 23, 90, 0], [165, 65, 28, 23, 90, 0]],
+    "relay": [[10, 65, 28, 23, 90, 0], [15, 65, 28, 23, 90, 0]],
+    "switch1": [[30, 58, 35, 30, 90, 0], [35, 58, 35, 30, 90, 0]],
+    "switch2": [[45, 43, 50, 41, 90, 0], [50, 43, 50, 41, 90, 0]],
+}
+
 #参数表
 GRIPPER_CONFIG = {
     "battery": {
@@ -530,6 +541,7 @@ def main():
         print("="*60)
 
         round_count = 0 #分拣次数
+        place_slot_count = {}  # 各类别已成功放置次数，用于轮换主/备用放料槽位
         while round_count < MAX_ROUNDS:
             round_count += 1
             print(f"\n🔄 第 {round_count} 轮分拣")
@@ -581,11 +593,15 @@ def main():
                     # 智能计算该元件的夹爪角度
                     gripper_open_angle, gripper_close_angle = calculate_gripper_angles(name, w, h)
                     
-                    # 检查放置位置
+                    # 检查放置位置（同类多件时在主/备用槽位间轮换）
                     if name not in PLACE_POSITIONS:
                         print(f"      ⚠️  未知元件类型，跳过")
                         continue
-                    place_joints = PLACE_POSITIONS[name].copy()
+                    slots = PLACE_SLOTS.get(name) or [PLACE_POSITIONS[name]]
+                    slot_idx = place_slot_count.get(name, 0) % len(slots)
+                    place_joints = slots[slot_idx].copy()
+                    if len(slots) > 1:
+                        print(f"      放料槽位：{slot_idx + 1}/{len(slots)}")
 
                     # 执行夹取：抓取点默认沿径向向机械臂方向微调 GRASP_TRIM_MM；
                     # 开关类若抬起后读回≈闭合到底（空夹），再内移 RETRY_INWARD_MM 重试一次
@@ -609,6 +625,7 @@ def main():
                             break
                     if ok:
                         success_count += 1
+                        place_slot_count[name] = place_slot_count.get(name, 0) + 1
                 
                 print(f"\n   📊 本轮分拣完成：成功 {success_count}/{len(components)} 个")
                 
