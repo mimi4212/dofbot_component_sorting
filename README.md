@@ -100,6 +100,8 @@ cp -a /tmp/web_console_new/.  /home/HwHiAiUser/web_console/
 
 旧目录迁移：若板端仍为 `/home/HwHiAiUser/my_web_app`，首次执行 `mv /home/HwHiAiUser/my_web_app /home/HwHiAiUser/web_console`。
 
+注意：同步会覆盖板端 `config/` 下的标定文件；若板端重新标定过，先备份 `calibration.json`、`teach_points.json`，同步后再恢复。
+
 ### 启动（各自一个 root 终端）
 
 终端 A：运动学服务（常驻）
@@ -223,3 +225,5 @@ DOFBOT_TUNE=capacitor DOFBOT_TUNE_PREOPEN=105 DOFBOT_TUNE_DROP=-12 DOFBOT_TUNE_C
 - 文档同步：启动、部署、排错命令变更时同时更新本文件和 [docs/operations.md](docs/operations.md)。
 
 相关文档：[docs/operations.md](docs/operations.md)（连接、同步、启动、测试、标定、排错、恢复命令速查）。
+
+本项目基于亚博智能 DoFBOT 与昇腾 E2E-Sample 示例工程二次开发，原厂示例及第三方组件版权归各自作者所有。

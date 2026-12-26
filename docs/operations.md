@@ -38,6 +38,8 @@ cp -a /tmp/web_console_new/. /home/HwHiAiUser/web_console/
 
 首次从旧路径迁移：`mv /home/HwHiAiUser/my_web_app /home/HwHiAiUser/web_console`。
 
+注意：`dofbot_component_sorting/config/` 会随同步覆盖板端文件。若在板端重新标定过，先备份 `calibration.json`、`teach_points.json`，同步后按需恢复。
+
 下载（Windows，落在仓库根目录）：
 
 ```bash
@@ -161,7 +163,8 @@ cat $ROS_DIR/dofbot_component_sorting/config/calibration.json
 cp -a /home/HwHiAiUser/ascend-devkit-master/src/E2E-Sample/ros2_robot_arm \
       /home/HwHiAiUser/E2ESamples/src/E2E-Sample/
 # 2. 放入分拣工程（/tmp/sorting_new 或重新 scp）
-cp -a /tmp/sorting_new /home/HwHiAiUser/E2ESamples/src/E2E-Sample/ros2_robot_arm/dofbot_component_sorting
+mkdir -p /home/HwHiAiUser/E2ESamples/src/E2E-Sample/ros2_robot_arm/dofbot_component_sorting
+cp -a /tmp/sorting_new/. /home/HwHiAiUser/E2ESamples/src/E2E-Sample/ros2_robot_arm/dofbot_component_sorting/
 # 3. 用修正版覆盖旧版 dofbot_server.cpp（必须：注册 /dofbot/kinemarics）
 #    Windows 先上传：scp "e:/dofbot_component_sorting/reference/dofbot_moveit/src/dofbot_server.cpp" root@192.168.0.2:/tmp/dofbot_server_fixed.cpp
 cp /tmp/dofbot_server_fixed.cpp \
