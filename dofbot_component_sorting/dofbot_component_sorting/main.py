@@ -228,7 +228,7 @@ APPROACH_BLEND=0.8
 _DROP_ENV = os.environ.get("DOFBOT_GRASP_DROP_MM")
 GRASP_DROP_MM = float(_DROP_ENV) if _DROP_ENV not in (None, "") else None
 # 抓取点径向微调（毫米，正=朝机械臂方向/向里平移，负=向外）：用于修正夹持点整体偏外侧的问题
-GRASP_TRIM_MM = float(os.environ.get("DOFBOT_GRASP_TRIM_MM", "4"))
+GRASP_TRIM_MM = float(os.environ.get("DOFBOT_GRASP_TRIM_MM", "6"))
 # 开关空夹重试时额外向里平移的距离（毫米）
 RETRY_INWARD_MM = float(os.environ.get("DOFBOT_RETRY_INWARD_MM", "6"))
 # 舵机闭环：读实际角度并迭代修正，使真实指尖到达目标点
