@@ -1,0 +1,378 @@
+/* DOFBOT 机械臂数字孪生控制台样式 */
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: #0b1220;
+  color: #dbe4f3;
+  font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  font-size: 13px;
+}
+
+#app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+}
+
+/* ---------------- 顶栏 ---------------- */
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 16px;
+  height: 52px;
+  background: linear-gradient(180deg, #101b30 0%, #0d1626 100%);
+  border-bottom: 1px solid #1e2d46;
+  flex: 0 0 auto;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+  font-weight: 600;
+  color: #eaf1ff;
+  letter-spacing: 0.5px;
+}
+
+.logo-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #4f8cff;
+  box-shadow: 0 0 10px #4f8cff;
+}
+
+.chips {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #16223a;
+  border: 1px solid #24375a;
+  color: #9fb2d0;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.chip.ok   { background: #123326; border-color: #1f6b4a; color: #6ee7a8; }
+.chip.warn { background: #3a2a12; border-color: #6b4e1f; color: #f5c26b; }
+.chip.bad  { background: #3a1720; border-color: #6b2635; color: #ff8a9a; }
+
+.btn-estop {
+  background: #e5484d;
+  border: none;
+  color: #fff;
+  font-weight: 700;
+  padding: 7px 18px;
+  border-radius: 8px;
+  cursor: pointer;
+  letter-spacing: 2px;
+  box-shadow: 0 0 0 1px #ff7b7f inset;
+}
+.btn-estop:hover { background: #f2555a; }
+
+.btn-ghost {
+  background: transparent;
+  border: 1px solid #2b4066;
+  color: #b8c8e2;
+  padding: 6px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.btn-ghost:hover { border-color: #4f8cff; color: #dceaff; }
+.btn-ghost.danger:hover { border-color: #e5484d; color: #ff9aa0; }
+
+.hidden { display: none !important; }
+
+/* ---------------- 主区域 ---------------- */
+main {
+  flex: 1 1 auto;
+  display: flex;
+  min-height: 0;
+}
+
+.viewport {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  background: radial-gradient(circle at 50% 40%, #16233d 0%, #0b1220 70%);
+}
+
+#canvas-wrap {
+  position: absolute;
+  inset: 0;
+}
+#canvas-wrap canvas { display: block; }
+
+#tcp-hint {
+  position: absolute;
+  left: 14px;
+  top: 12px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: rgba(12, 20, 36, 0.78);
+  border: 1px solid #223656;
+  color: #9fd0ff;
+  font-family: Consolas, monospace;
+  font-size: 12px;
+}
+
+#view-hint {
+  position: absolute;
+  left: 14px;
+  bottom: 12px;
+  color: #5f7395;
+  font-size: 12px;
+}
+
+#robot-loading {
+  position: absolute;
+  right: 14px;
+  top: 12px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: rgba(12, 20, 36, 0.78);
+  border: 1px solid #223656;
+  color: #f5c26b;
+  font-size: 12px;
+}
+
+body.estop-on .viewport::after {
+  content: "已急停";
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 42px;
+  font-weight: 800;
+  color: rgba(255, 100, 110, 0.85);
+  background: rgba(60, 10, 16, 0.25);
+  letter-spacing: 12px;
+  pointer-events: none;
+}
+
+/* ---------------- 右侧面板 ---------------- */
+.panel {
+  width: 398px;
+  flex: 0 0 398px;
+  overflow-y: auto;
+  padding: 12px;
+  background: #0d1626;
+  border-left: 1px solid #1b2b45;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.card {
+  background: #111d32;
+  border: 1px solid #1e3050;
+  border-radius: 10px;
+  padding: 10px 12px 12px;
+}
+
+.card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-weight: 600;
+  color: #cfe0fa;
+  margin-bottom: 8px;
+}
+.card-head .sub { font-size: 11px; color: #6f84a6; font-weight: 400; }
+
+.row { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.row.small { font-size: 12px; color: #8ea3c4; justify-content: space-between; }
+.row.hint-row { color: #5f7395; font-size: 11px; }
+
+button {
+  background: #1a2c4a;
+  border: 1px solid #2b456f;
+  color: #d6e4fb;
+  padding: 7px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 12.5px;
+  transition: background 0.15s, border-color 0.15s;
+}
+button:hover:not(:disabled) { background: #223a61; border-color: #3f6aa8; }
+button:disabled { opacity: 0.42; cursor: not-allowed; }
+button.primary { background: #2b62d9; border-color: #3d78f2; color: #fff; }
+button.primary:hover:not(:disabled) { background: #3a72ee; }
+
+/* ---------------- 摄像头 ---------------- */
+#cam-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  background: #060b14;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid #1c2c47;
+  cursor: crosshair;
+}
+
+#camera {
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  display: block;
+}
+
+#cam-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #506487;
+  pointer-events: none;
+}
+
+#cam-marker {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  margin-left: -9px;
+  margin-top: -9px;
+  border: 2px solid #ffd166;
+  border-radius: 50%;
+  box-shadow: 0 0 8px rgba(255, 209, 102, 0.85);
+  pointer-events: none;
+}
+#cam-marker::before, #cam-marker::after {
+  content: "";
+  position: absolute;
+  background: #ffd166;
+}
+#cam-marker::before { left: 50%; top: -8px; width: 2px; height: 30px; margin-left: -1px; }
+#cam-marker::after  { top: 50%; left: -8px; height: 2px; width: 30px; margin-top: -1px; }
+
+/* ---------------- 关节滑条 ---------------- */
+.jrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 0;
+}
+.jrow .jname {
+  width: 34px;
+  color: #9fb6d9;
+  font-size: 12px;
+}
+.jrow .jval {
+  width: 44px;
+  text-align: right;
+  font-family: Consolas, monospace;
+  color: #8fd0ff;
+  font-size: 12px;
+}
+.jrow.grip { margin-top: 4px; border-top: 1px dashed #223656; padding-top: 9px; }
+.jrow.grip .jname { color: #ffc46b; }
+.jrow.grip .jval { color: #ffc46b; }
+
+input[type="range"] {
+  flex: 1 1 auto;
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 2px;
+  background: #24395c;
+  outline: none;
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #4f8cff;
+  border: 2px solid #cfe4ff;
+  cursor: pointer;
+  box-shadow: 0 0 6px rgba(79, 140, 255, 0.7);
+}
+input[type="range"]::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #4f8cff;
+  border: 2px solid #cfe4ff;
+  cursor: pointer;
+}
+#grip-slider::-webkit-slider-thumb { background: #ffae3d; box-shadow: 0 0 6px rgba(255, 174, 61, 0.7); }
+
+/* ---------------- 笛卡尔目标 ---------------- */
+.row.inputs label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #8ea3c4;
+  font-family: Consolas, monospace;
+}
+.row.inputs input {
+  width: 72px;
+  background: #0b1526;
+  border: 1px solid #24395c;
+  color: #d9e7ff;
+  border-radius: 6px;
+  padding: 5px 6px;
+  font-family: Consolas, monospace;
+  outline: none;
+}
+.row.inputs input:focus { border-color: #4f8cff; }
+
+.note {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #8ea3c4;
+  font-family: Consolas, monospace;
+  min-height: 16px;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+/* ---------------- 日志 ---------------- */
+.log-card { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 120px; }
+#log {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  max-height: 160px;
+  background: #0a1322;
+  border: 1px solid #1a2b46;
+  border-radius: 8px;
+  padding: 8px;
+  font-family: Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: #9fb2d0;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+#log .t { color: #526a8f; }
+#log .warn { color: #f5c26b; }
+#log .err { color: #ff8a9a; }
+
+/* 滚动条 */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #24395c; border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: #33507e; }
+
+@media (max-width: 980px) {
+  main { flex-direction: column; }
+  .viewport { min-height: 46vh; }
+  .panel { width: auto; flex: 1 1 auto; border-left: none; border-top: 1px solid #1b2b45; }
+}

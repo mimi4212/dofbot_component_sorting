@@ -1,195 +1,106 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>电子元件智能分拣系统</title>
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body { background: #2c3e50; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 20px; }
-        .container { max-width: 1400px; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 20px; justify-content: center; }
-        
-        .image-panel { flex: 2; min-width: 640px; background: #000; border-radius: 16px; overflow: hidden; box-shadow: 0 10px 25px rgba(0,0,0,0.3); }
-        .image-panel h3 { background: #1abc9c; color: white; padding: 12px; text-align: center; }
-        .image-panel img { width: 100%; display: block; background: #111; }
-        
-        .control-panel { flex: 1; min-width: 350px; display: flex; flex-direction: column; gap: 20px; }
-        
-        /* 分拣控制面板（无滚动条） */
-        .sorting-control-panel { 
-            background: #ecf0f1; 
-            border-radius: 16px; 
-            overflow: hidden; 
-            display: flex; 
-            flex-direction: column; 
-        }
-        .sorting-control-panel h3 { background: #3498db; color: white; padding: 12px; text-align: center; }
-        .sorting-controls { padding: 20px; display: flex; gap: 10px; }
-        
-        /* 运行日志面板（仅内容区带滚动条） */
-        .log-panel {
-            background: #ecf0f1;
-            border-radius: 16px;
-            overflow: hidden;
-            display: flex;
-            flex-direction: column;
-        }
-        .log-panel h3 { background: #9b59b6; color: white; padding: 12px; text-align: center; }
-        
-        /* 仅日志内容区有滚动条 */
-        .log-container { 
-            background: #1e1e1e; 
-            color: #d4d4d4; 
-            padding: 15px; 
-            font-family: 'Consolas', 'Monaco', monospace; 
-            font-size: 13px; 
-            line-height: 1.4; 
-            overflow-y: auto; 
-            height: 450px;
-            white-space: pre-wrap; 
-            word-wrap: break-word; 
-            margin: 0 20px 20px 20px; 
-            border-radius: 8px; 
-        }
-        
-        button { border: none; color: white; padding: 12px 20px; font-size: 16px; border-radius: 40px; cursor: pointer; font-weight: bold; transition: all 0.3s ease; flex: 1; }
-        button:hover { transform: scale(1.02); }
-        button:disabled { background: #95a5a6 !important; cursor: not-allowed; transform: none !important; }
-        
-        .btn-start { background: #2ecc71; }
-        .btn-start:hover { background: #27ae60; }
-        .btn-stop { background: #e74c3c; }
-        .btn-stop:hover { background: #c0392b; }
-        
-        .status { text-align: center; padding: 0 20px 20px 20px; font-size: 14px; color: #2c3e50; font-weight: 500; }
-        
-        @media (max-width: 1000px) { 
-            .image-panel { min-width: 100%; } 
-            .control-panel { min-width: 100%; } 
-        }
-    </style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DOFBOT 机械臂数字孪生控制台</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/static/vendor/three.module.min.js",
+        "three/addons/": "/static/vendor/jsm/"
+      }
+    }
+  </script>
 </head>
 <body>
-<div class="container">
-    <div class="image-panel">
-        <h3>📷 最新分拣分析照片</h3>
-        <img id="analysis-image" src="/get_latest_image" alt="分拣分析照片" style="width:100%;">
+<div id="app">
+  <header>
+    <div class="brand">
+      <span class="logo-dot"></span>
+      DOFBOT 机械臂数字孪生控制台
     </div>
-    
-    <div class="control-panel">
-        <!-- 分拣控制面板（无滚动条） -->
-        <div class="sorting-control-panel">
-            <h3>🤖 分拣控制</h3>
-            <div class="sorting-controls">
-                <button id="startBtn" class="btn-start">🚀 开始分拣</button>
-                <button id="stopBtn" class="btn-stop" disabled>⏹️ 停止分拣</button>
-            </div>
-            <div class="status" id="sortingStatus">系统就绪，点击开始分拣</div>
-        </div>
-        
-        <!-- 运行日志面板（仅内容区带滚动条） -->
-        <div class="log-panel">
-            <h3>📝 运行日志</h3>
-            <div id="logContainer" class="log-container">等待开始分拣...</div>
-        </div>
+    <div class="chips">
+      <span id="chip-arm" class="chip">机械臂…</span>
+      <span id="chip-kin" class="chip">运动学…</span>
+      <span id="chip-cam" class="chip">摄像头…</span>
+      <span id="chip-move" class="chip">…</span>
+      <button id="btn-estop" class="btn-estop">急停</button>
+      <button id="btn-estop-clear" class="btn-ghost hidden">解除急停</button>
     </div>
+  </header>
+
+  <main>
+    <section class="viewport">
+      <div id="canvas-wrap"></div>
+      <div id="tcp-hint">TCP（夹爪尖端）: -</div>
+      <div id="view-hint">左键旋转 · 滚轮缩放 · 右键平移</div>
+      <div id="robot-loading">正在加载 URDF 与 STL 网格…（首次约 60MB，请稍候）</div>
+    </section>
+
+    <aside class="panel">
+      <div class="card">
+        <div class="card-head">
+          <span>摄像头</span>
+          <span class="sub">点击画面取像素点</span>
+        </div>
+        <div id="cam-wrap">
+          <img id="camera" src="/api/video_feed" alt="camera">
+          <div id="cam-fallback">等待摄像头画面…</div>
+          <div id="cam-marker" class="hidden"></div>
+        </div>
+        <div class="row small">
+          <span id="pixel-label">像素: 未选择</span>
+          <span id="teach-info">标定点: 0</span>
+        </div>
+        <div class="row">
+          <button id="btn-teach" disabled>记录标定点</button>
+          <button id="btn-fit" class="ghost" disabled>拟合标定(≥4点)</button>
+          <button id="btn-teach-clear" class="ghost danger">清空</button>
+        </div>
+        <div id="calib-info" class="note"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span>关节点动</span>
+          <span class="sub">拖动滑块实时控制舵机</span>
+        </div>
+        <div id="joint-sliders"></div>
+        <div class="jrow grip">
+          <span class="jname">夹爪</span>
+          <input type="range" id="grip-slider" min="30" max="150" step="1" value="30">
+          <span class="jval" id="grip-val">30°</span>
+        </div>
+        <div class="row hint-row">夹爪 30° = 全开，150° = 全闭</div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span>笛卡尔目标</span>
+          <span class="sub">单位 m（基座坐标系，z=0 为台面）</span>
+        </div>
+        <div class="row inputs">
+          <label>x<input id="ik-x" type="number" step="0.005" value="0"></label>
+          <label>y<input id="ik-y" type="number" step="0.005" value="0.25"></label>
+          <label>z<input id="ik-z" type="number" step="0.01" value="0.15"></label>
+        </div>
+        <div class="row">
+          <button id="btn-ik-preview">IK 预览</button>
+          <button id="btn-ik-go" class="primary">解算并执行</button>
+          <button id="btn-home" class="ghost">回初始位</button>
+        </div>
+        <div id="ik-result" class="note"></div>
+      </div>
+
+      <div class="card log-card">
+        <div class="card-head"><span>日志</span></div>
+        <div id="log"></div>
+      </div>
+    </aside>
+  </main>
 </div>
-
-<script>
-    const startBtn = document.getElementById('startBtn');
-    const stopBtn = document.getElementById('stopBtn');
-    const sortingStatus = document.getElementById('sortingStatus');
-    const logContainer = document.getElementById('logContainer');
-    const analysisImage = document.getElementById('analysis-image');
-    
-    let logPollingInterval;
-    let imageRefreshInterval;
-
-    // 开始分拣
-    startBtn.addEventListener('click', async () => {
-        try {
-            const response = await fetch('/start_sorting', { method: 'POST' });
-            const data = await response.json();
-            
-            if (data.status === 'ok') {
-                // 更新UI状态
-                startBtn.disabled = true;
-                stopBtn.disabled = false;
-                sortingStatus.innerText = '🔄 分拣中...';
-                sortingStatus.style.color = '#e67e22';
-                logContainer.textContent = '';
-                
-                // 开始轮询日志
-                logPollingInterval = setInterval(pollLogs, 500);
-                
-                // 开始定时刷新照片（每2秒刷新一次）
-                imageRefreshInterval = setInterval(refreshImage, 2000);
-            } else {
-                alert('启动失败：' + data.message);
-            }
-        } catch (error) {
-            alert('网络错误：' + error);
-        }
-    });
-
-    // 停止分拣
-    stopBtn.addEventListener('click', async () => {
-        try {
-            const response = await fetch('/stop_sorting', { method: 'POST' });
-            const data = await response.json();
-            
-            if (data.status === 'ok') {
-                resetUI();
-                sortingStatus.innerText = '❌ 用户手动停止了分拣';
-                sortingStatus.style.color = '#e74c3c';
-            } else {
-                alert('停止失败：' + data.message);
-            }
-        } catch (error) {
-            alert('网络错误：' + error);
-        }
-    });
-
-    // 轮询分拣日志
-    async function pollLogs() {
-        try {
-            const response = await fetch('/get_sorting_log');
-            const data = await response.json();
-            
-            // 添加新日志
-            data.logs.forEach(log => {
-                logContainer.textContent += log + '\n';
-                // 自动滚动到底部
-                logContainer.scrollTop = logContainer.scrollHeight;
-            });
-            
-            // 分拣完成
-            if (data.finished) {
-                clearInterval(logPollingInterval);
-                clearInterval(imageRefreshInterval);
-                resetUI();
-                sortingStatus.innerText = '✅ 分拣完成';
-                sortingStatus.style.color = '#2ecc71';
-                // 最后刷新一次照片
-                refreshImage();
-            }
-        } catch (error) {
-            console.error('获取日志失败：', error);
-        }
-    }
-
-    // 刷新最新照片
-    function refreshImage() {
-        analysisImage.src = '/get_latest_image?t=' + new Date().getTime();
-    }
-
-    // 重置UI状态
-    function resetUI() {
-        clearInterval(logPollingInterval);
-        clearInterval(imageRefreshInterval);
-        startBtn.disabled = false;
-        stopBtn.disabled = true;
-    }
-</script>
+<script type="module" src="/static/js/app.js"></script>
 </body>
 </html>

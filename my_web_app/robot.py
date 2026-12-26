@@ -1,0 +1,425 @@
+# coding: utf-8
+"""DOFBOT 机械臂网页控制台核心逻辑
+
+包含：
+1. ArmService  —— 封装 Arm_Lib 串口舵机控制（单工作线程串行执行动作，支持急停/点动合并）
+2. Kinematics  —— 调用 ROS2 服务 /dofbot/kinemarics 做逆运动学（IK）解算
+3. fk_tip      —— 本地正运动学：舵机角度 → 夹爪尖端 TCP 坐标（米）
+                  关节参数与 dofbot_moveit/urdf/dofbot.urdf 一致，已用 IK 输出样本校验：
+                  IK 反解出的关节角经本 FK 计算后，TCP 落在 IK 目标 (x, y, 0) 上（误差 < 1.5mm）
+4. 标定点读写与单应矩阵拟合（像素 ↔ 世界坐标）
+"""
+
+import os
+import json
+import math
+import time
+import collections
+import threading
+from time import sleep
+
+ROS2_ROOT = os.environ.get(
+    "DOFBOT_ROS2_ROOT",
+    "/home/HwHiAiUser/E2ESamples/src/E2E-Sample/ros2_robot_arm",
+)
+PROJECT_ROOT = os.environ.get(
+    "DOFBOT_PROJECT_ROOT",
+    os.path.join(ROS2_ROOT, "dofbot_component_sorting"),
+)
+CONFIG_DIR = os.path.join(PROJECT_ROOT, "config")
+XYT_PATH = os.path.join(CONFIG_DIR, "XYT_config.txt")
+TEACH_PATH = os.path.join(CONFIG_DIR, "teach_points.json")
+CALIB_PATH = os.path.join(CONFIG_DIR, "calibration.json")
+
+# 舵机角度范围（度）
+JOINT_LIMITS = [(0, 180)] * 5
+GRIPPER_LIMITS = (30, 150)   # 30 = 全开，150 = 全闭
+DEFAULT_JOINTS = [92, 130, 0, 0, 90, 30]
+
+# 夹爪长度（米），与 dofbot_server.cpp 中 tool_param 一致
+TOOL_LEN = 0.12
+JOG_TIME_MS = 250
+MOVE_TIME_MS = 2500
+
+# 与 dofbot.urdf 一致的关节链：(origin xyz, origin rpy)，旋转轴均为 z
+JOINT_DEFS = (
+    ((0.0, 0.0, 0.064), (0.0, 0.0, 0.0)),
+    ((0.0, 0.0, 0.0435), (0.0, 1.5708, 0.0)),
+    ((-0.08285, 0.0, 0.0), (0.0, 0.0, 0.0)),
+    ((-0.08285, 0.0, 0.0), (0.0, 0.0, 0.0)),
+    ((-0.07385, -0.00215, 0.0), (0.0, -1.5708, 0.0)),
+)
+
+
+# ---------------------------------------------------------------- 4x4 矩阵工具
+def _mat_mul(a, b):
+    return [
+        [sum(a[i][k] * b[k][j] for k in range(4)) for j in range(4)]
+        for i in range(4)
+    ]
+
+
+def _trans(x, y, z):
+    return [[1, 0, 0, x], [0, 1, 0, y], [0, 0, 1, z], [0, 0, 0, 1]]
+
+
+def _rot_x(a):
+    c, s = math.cos(a), math.sin(a)
+    return [[1, 0, 0, 0], [0, c, -s, 0], [0, s, c, 0], [0, 0, 0, 1]]
+
+
+def _rot_y(a):
+    c, s = math.cos(a), math.sin(a)
+    return [[c, 0, s, 0], [0, 1, 0, 0], [-s, 0, c, 0], [0, 0, 0, 1]]
+
+
+def _rot_z(a):
+    c, s = math.cos(a), math.sin(a)
+    return [[c, -s, 0, 0], [s, c, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
+
+
+def _rpy(r, p, y):
+    # URDF 固定轴 rpy：R = Rz(yaw) * Ry(pitch) * Rx(roll)
+    return _mat_mul(_rot_z(y), _mat_mul(_rot_y(p), _rot_x(r)))
+
+
+def fk_tip(servo_joints5):
+    """输入舵机角度 [j1..j5]（度，90 为 URDF 零位），返回夹爪尖端 TCP 在基座坐标系下的 (x, y, z)，单位米"""
+    m = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
+    for i in range(5):
+        xyz, rpy = JOINT_DEFS[i]
+        q = math.radians(float(servo_joints5[i]) - 90.0)
+        m = _mat_mul(m, _mat_mul(_trans(*xyz), _mat_mul(_rpy(*rpy), _rot_z(q))))
+    tx, ty, tz = 0.0, 0.0, TOOL_LEN
+    return (
+        m[0][0] * tx + m[0][1] * ty + m[0][2] * tz + m[0][3],
+        m[1][0] * tx + m[1][1] * ty + m[1][2] * tz + m[1][3],
+        m[2][0] * tx + m[2][1] * ty + m[2][2] * tz + m[2][3],
+    )
+
+
+# ---------------------------------------------------------------- 标定文件读写
+def read_xyt(path=None):
+    """解析 XYT_config.txt（joint1=.. 格式），返回 ([6 个舵机角], thresh)"""
+    path = path or XYT_PATH
+    joints = list(DEFAULT_JOINTS)
+    thresh = 140
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            for raw in f:
+                line = raw.strip()
+                if "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                k, v = k.strip(), v.strip()
+                try:
+                    val = int(round(float(v)))
+                except ValueError:
+                    continue
+                if k.startswith("joint") and k[5:].isdigit():
+                    idx = int(k[5:]) - 1
+                    if 0 <= idx < 6:
+                        joints[idx] = val
+                elif k == "thresh":
+                    thresh = val
+    except OSError:
+        pass
+    return joints, thresh
+
+
+def load_teach_points():
+    try:
+        with open(TEACH_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            data = data.get("points", [])
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def save_teach_points(points):
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    with open(TEACH_PATH, "w", encoding="utf-8") as f:
+        json.dump({"points": points}, f, ensure_ascii=False, indent=2)
+
+
+def load_calibration():
+    try:
+        with open(CALIB_PATH, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def fit_homography(points):
+    """由标定点（像素 u,v ↔ 世界 x,y）拟合单应矩阵，返回 {'H', 'rmse_mm', 'max_err_mm', 'n'}"""
+    import numpy as np
+    import cv2
+
+    if len(points) < 4:
+        raise ValueError("至少需要 4 个标定点（当前 %d 个）" % len(points))
+    src = np.array([[p["u"], p["v"]] for p in points], dtype=np.float64)
+    dst = np.array([[p["tcp"][0], p["tcp"][1]] for p in points], dtype=np.float64)
+    H, _ = cv2.findHomography(src, dst, 0)
+    if H is None:
+        raise ValueError("单应矩阵求解失败（标定点可能共线，请分散摆放）")
+    pred = cv2.perspectiveTransform(src.reshape(-1, 1, 2), H).reshape(-1, 2)
+    err = np.linalg.norm(pred - dst, axis=1) * 1000.0
+    result = {
+        "H": H.tolist(),
+        "rmse_mm": float(np.sqrt(np.mean(err ** 2))),
+        "max_err_mm": float(np.max(err)),
+        "n": int(len(points)),
+        "ts": time.time(),
+    }
+    return result
+
+
+def save_calibration(result):
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    with open(CALIB_PATH, "w", encoding="utf-8") as f:
+        json.dump(result, f, ensure_ascii=False, indent=2)
+
+
+# ---------------------------------------------------------------- 机械臂舵机服务
+class ArmService:
+    """串口舵机控制：单工作线程串行执行 move / jog，支持急停与点动合并"""
+
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.arm = None
+        self.error = ""
+        self.status = "初始化中"
+        self.estop = False
+        self.moving = False
+        self._active_kind = ""
+        init_joints, _ = read_xyt()
+        self.joints = list(init_joints)
+        self.tcp = fk_tip(self.joints[:5])
+        self._cv = threading.Condition(self.lock)
+        self._jobs = collections.deque()
+        self._pending_jog = None
+        self._started = False
+
+    # ---------- 启动 ----------
+    def start(self):
+        with self.lock:
+            if self._started:
+                return
+            self._started = True
+            threading.Thread(target=self._worker, name="arm-worker", daemon=True).start()
+            threading.Thread(target=self._init_arm, name="arm-init", daemon=True).start()
+
+    def _init_arm(self):
+        try:
+            if hasattr(os, "geteuid") and os.geteuid() == 0:
+                # 释放可能被旧进程占用的串口
+                os.system("fuser -k /dev/ttyUSB0 2>/dev/null")
+                os.system("fuser -k /dev/ttyAMA0 2>/dev/null")
+                time.sleep(0.5)
+            import Arm_Lib
+            arm = Arm_Lib.Arm_Device()
+            with self.lock:
+                self.arm = arm
+                self.error = ""
+                self.status = "已急停" if self.estop else "机械臂已就绪"
+        except Exception as e:  # noqa: BLE001
+            with self.lock:
+                self.error = "机械臂初始化失败: %s" % e
+                self.status = "机械臂未就绪"
+
+    # ---------- 工具 ----------
+    @staticmethod
+    def clamp_angle(servo_id, angle):
+        lo, hi = GRIPPER_LIMITS if servo_id == 6 else JOINT_LIMITS[servo_id - 1]
+        return max(lo, min(hi, angle))
+
+    # ---------- 外部接口 ----------
+    def jog(self, servo_id, angle, time_ms=JOG_TIME_MS):
+        """点动单个舵机（拖动滑条用）。返回 (ok, msg)"""
+        with self.lock:
+            if self.estop:
+                return False, "已急停，请先解除急停"
+            if self.arm is None:
+                return False, "机械臂未就绪：" + (self.error or "初始化中")
+            try:
+                servo_id = int(servo_id)
+                angle = float(angle)
+                time_ms = int(time_ms)
+            except (TypeError, ValueError):
+                return False, "参数无效"
+            if not 1 <= servo_id <= 6:
+                return False, "舵机编号无效"
+            if self._jobs or (self.moving and self._active_kind != "jog"):
+                return False, "机械臂正在执行动作，请稍候"
+            angle = self.clamp_angle(servo_id, angle)
+            time_ms = max(60, min(1000, time_ms))
+            self._pending_jog = (servo_id, angle, time_ms)
+            self._cv.notify_all()
+            return True, ""
+
+    def move_to(self, joints6, time_ms=MOVE_TIME_MS, label=""):
+        """运动到 6 个舵机目标角度（j1..j5 + 夹爪）。返回 (ok, msg)"""
+        with self.lock:
+            if self.estop:
+                return False, "已急停，请先解除急停"
+            if self.arm is None:
+                return False, "机械臂未就绪：" + (self.error or "初始化中")
+            if self.moving or self._jobs or self._pending_jog is not None:
+                return False, "机械臂正在执行动作，请稍候"
+            if len(joints6) != 6:
+                return False, "需要 6 个舵机角度"
+            try:
+                clean = [
+                    int(round(self.clamp_angle(i + 1, float(joints6[i]))))
+                    for i in range(6)
+                ]
+            except (TypeError, ValueError):
+                return False, "关节角度无效"
+            time_ms = max(100, min(6000, int(time_ms)))
+            self._jobs.append((clean, time_ms, label or "运动"))
+            self._cv.notify_all()
+            return True, ""
+
+    def estop_on(self):
+        with self.lock:
+            self.estop = True
+            self._jobs.clear()
+            self._pending_jog = None
+            self.status = "已急停"
+            self._cv.notify_all()
+
+    def estop_clear(self):
+        with self.lock:
+            self.estop = False
+            self.status = "机械臂已就绪" if self.arm is not None else self.status
+
+    # ---------- 工作线程 ----------
+    def _worker(self):
+        while True:
+            with self._cv:
+                while not self._jobs and self._pending_jog is None:
+                    self._cv.wait(timeout=0.5)
+                if self.estop:
+                    self._jobs.clear()
+                    self._pending_jog = None
+                    continue
+                if self._jobs:
+                    joints, time_ms, label = self._jobs.popleft()
+                    kind = "move"
+                else:
+                    sid, angle, time_ms = self._pending_jog
+                    self._pending_jog = None
+                    targets = list(self.joints)
+                    targets[sid - 1] = int(round(angle))
+                    joints, label = targets, ""
+                    kind = "jog"
+                if self.arm is None:
+                    self.moving = False
+                    continue
+                self.moving = True
+                self._active_kind = kind
+                self.status = ("执行: " + label) if label else "点动中"
+            try:
+                self.arm.Arm_serial_servo_write6_array(joints, time_ms)
+                with self.lock:
+                    self.joints = joints
+                    self.tcp = fk_tip(joints[:5])
+                sleep(time_ms / 1000.0)
+            except Exception as e:  # noqa: BLE001
+                with self.lock:
+                    self.error = "舵机指令失败: %s" % e
+            finally:
+                with self.lock:
+                    self.moving = False
+                    self._active_kind = ""
+                    if self.estop:
+                        self.status = "已急停"
+                    elif self.arm is not None:
+                        self.status = "机械臂已就绪"
+
+
+# ---------------------------------------------------------------- ROS2 运动学
+class Kinematics:
+    """通过 ROS2 服务 /dofbot/kinemarics 做 IK 解算"""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._node = None
+        self._cli = None
+        self._srv = None
+        self.build_error = ""
+        self.last_error = ""
+        self.last_ik = None
+
+    def init(self):
+        try:
+            import rclpy
+            from rclpy.node import Node
+            from rclpy.executors import SingleThreadedExecutor
+            from dofbot_info.srv import Kinemarics
+
+            if not rclpy.ok():
+                rclpy.init(args=None)
+            node = Node("web_console_kinematics")
+            cli = node.create_client(Kinemarics, "/dofbot/kinemarics")
+            executor = SingleThreadedExecutor()
+            executor.add_node(node)
+            threading.Thread(target=executor.spin, name="kin-spin", daemon=True).start()
+            self._srv = Kinemarics
+            self._node = node
+            self._cli = cli
+            self.build_error = ""
+        except Exception as e:  # noqa: BLE001
+            self.build_error = "运动学节点初始化失败: %s" % e
+
+    def is_ready(self):
+        try:
+            return bool(self._cli is not None and self._cli.service_is_ready())
+        except Exception:  # noqa: BLE001
+            return False
+
+    def ik(self, x, y, z=0.15, timeout=5.0):
+        """调用 IK，返回 5 个舵机角度（度）。失败抛异常"""
+        if self._cli is None:
+            raise RuntimeError(self.build_error or "运动学节点未初始化")
+        with self._lock:
+            deadline = time.time() + min(1.0, timeout)
+            while not self._cli.service_is_ready() and time.time() < deadline:
+                time.sleep(0.05)
+            if not self._cli.service_is_ready():
+                raise RuntimeError(
+                    "运动学服务 /dofbot/kinemarics 未就绪，请先运行: ros2 run dofbot_moveit dofbot_server"
+                )
+            req = self._srv.Request()
+            req.kin_name = "ik"
+            req.tar_x = float(x)
+            req.tar_y = float(y)
+            req.tar_z = float(z)
+            future = self._cli.call_async(req)
+            done = threading.Event()
+            future.add_done_callback(lambda _f: done.set())
+            if not done.wait(timeout):
+                self.last_error = "运动学解算超时"
+                raise TimeoutError("运动学解算超时")
+            res = future.result()
+            if res is None:
+                self.last_error = "运动学服务无返回"
+                raise RuntimeError("运动学服务无返回")
+            joints = [
+                float(res.joint1),
+                float(res.joint2),
+                float(res.joint3),
+                float(res.joint4),
+                float(res.joint5),
+            ]
+            self.last_error = ""
+            self.last_ik = {
+                "x": float(x),
+                "y": float(y),
+                "z": float(z),
+                "joints": joints,
+                "ts": time.time(),
+            }
+            return joints

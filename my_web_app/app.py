@@ -1,161 +1,387 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
+# coding: utf-8
+"""DOFBOT 机械臂数字孪生控制台（Flask，端口 5000）
+
+启动前确认：
+  1. 终端已执行: source /usr/local/Ascend/ascend-toolkit/set_env.sh && source setenv.sh
+  2. 另开终端已启动运动学服务: ros2 run dofbot_moveit dofbot_server
+  3. 以 root 运行（或已加入 tty,dialout 组），且 main.py 没有在运行（摄像头/串口互斥）
+
+页面功能：3D 数字孪生（URDF + STL 网格）、关节滑条实时点动、夹爪开合、
+笛卡尔目标 IK 预览/执行、回初始位、急停、实时视频、标定点采集与单应拟合。
+"""
 
 import os
-import threading
+import json
 import time
-import subprocess
-import queue
-import glob
-from flask import Flask, render_template, Response, jsonify, send_file
+import threading
 
-# ----------------------------- 配置 -----------------------------
-SORTING_SCRIPT_PATH = "/home/HwHiAiUser/E2ESamples/src/E2E-Sample/ros2_robot_arm/dofbot_component_sorting/dofbot_component_sorting/main.py"
-ROS2_SETUP_PATH = "/home/HwHiAiUser/E2ESamples/src/E2E-Sample/ros2_robot_arm/ros2_ws/install/setup.bash"
-SORTING_OUTPUT_DIR = "/home/HwHiAiUser/E2ESamples/src/E2E-Sample/ros2_robot_arm/dofbot_component_sorting/dofbot_component_sorting/output"
+from flask import (
+    Flask,
+    render_template,
+    Response,
+    request,
+    jsonify,
+    send_from_directory,
+    abort,
+)
 
-# 全局变量
-sorting_process = None
-sorting_log_queue = queue.Queue()
-sorting_running = False
-sorting_finished = False
+import robot
+from robot import (
+    ArmService,
+    Kinematics,
+    read_xyt,
+    load_teach_points,
+    save_teach_points,
+    load_calibration,
+    save_calibration,
+    fit_homography,
+)
 
 app = Flask(__name__)
-app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 0
+app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
+app.config["JSON_AS_ASCII"] = False
 
-# ----------------------------- 分拣相关函数 -----------------------------
-def read_sorting_output(process, log_queue):
-    """后台线程：读取分拣程序的所有输出"""
-    global sorting_running, sorting_finished
-    
-    def read_stream(stream):
-        for line in iter(stream.readline, b''):
-            if line:
-                log_queue.put(line.decode('utf-8', errors='replace').rstrip())
-    
-    stdout_thread = threading.Thread(target=read_stream, args=(process.stdout,), daemon=True)
-    stderr_thread = threading.Thread(target=read_stream, args=(process.stderr,), daemon=True)
-    
-    stdout_thread.start()
-    stderr_thread.start()
-    
-    process.wait()
-    stdout_thread.join()
-    stderr_thread.join()
-    
-    sorting_running = False
-    sorting_finished = True
-    log_queue.put(f"\n✅ 分拣程序已结束，退出码：{process.returncode}")
+arm = ArmService()
+kin = Kinematics()
 
-@app.route('/start_sorting', methods=['POST'])
-def start_sorting():
-    """启动分拣程序"""
-    global sorting_process, sorting_running, sorting_finished, sorting_log_queue
-    
-    if sorting_running:
-        return jsonify({"status": "error", "message": "分拣程序正在运行中"})
-    
-    # 清空日志队列
-    while not sorting_log_queue.empty():
-        sorting_log_queue.get()
-    
-    # 启动分拣程序
-    try:
-        cmd = f"""
-        source {ROS2_SETUP_PATH}
-        cd {os.path.dirname(SORTING_SCRIPT_PATH)}
-        python3 {os.path.basename(SORTING_SCRIPT_PATH)}
-        """
-        
-        sorting_process = subprocess.Popen(
-            ["bash", "-c", cmd],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            cwd=os.path.dirname(SORTING_SCRIPT_PATH)
-        )
-        
-        output_thread = threading.Thread(
-            target=read_sorting_output,
-            args=(sorting_process, sorting_log_queue),
-            daemon=True
-        )
-        output_thread.start()
-        
-        sorting_running = True
-        sorting_finished = False
-        print("✅ 分拣程序已启动")
-        return jsonify({"status": "ok"})
-    
-    except Exception as e:
-        print(f"❌ 启动分拣程序失败：{e}")
-        import traceback
-        traceback.print_exc()
-        return jsonify({"status": "error", "message": str(e)}), 500
+MOVEIT_DIRS = [
+    os.path.join(robot.ROS2_ROOT, "ros2_ws", "src", "dofbot_moveit"),
+    os.path.join(robot.ROS2_ROOT, "ros2_ws", "install", "dofbot_moveit", "share", "dofbot_moveit"),
+]
 
-@app.route('/get_sorting_log')
-def get_sorting_log():
-    """获取最新的分拣日志"""
-    logs = []
-    while not sorting_log_queue.empty():
-        logs.append(sorting_log_queue.get())
-    return jsonify({
-        "logs": logs,
-        "running": sorting_running,
-        "finished": sorting_finished
-    })
 
-@app.route('/stop_sorting', methods=['POST'])
-def stop_sorting():
-    """停止分拣程序"""
-    global sorting_process, sorting_running, sorting_finished
-    
-    if not sorting_running:
-        return jsonify({"status": "error", "message": "没有正在运行的分拣程序"})
-    
-    if sorting_process is not None:
-        try:
-            sorting_process.terminate()
-            sorting_process.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            sorting_process.kill()
-            sorting_process.wait()
-    
-    sorting_running = False
-    sorting_finished = True
-    sorting_log_queue.put("\n❌ 用户手动停止了分拣程序")
-    
-    return jsonify({"status": "ok"})
+def _moveit_dir():
+    for d in MOVEIT_DIRS:
+        if os.path.isfile(os.path.join(d, "urdf", "dofbot.urdf")):
+            return d
+    return None
 
-@app.route('/get_latest_image')
-def get_latest_image():
-    """获取最新的分拣分析照片"""
-    # 找到output目录下所有round_xx_analyze.jpg文件
-    image_files = glob.glob(os.path.join(SORTING_OUTPUT_DIR, "round_*_analyze.jpg"))
-    if not image_files:
-        # 返回默认黑色图片
-        return send_file("static/default.jpg", mimetype='image/jpeg')
-    
-    # 按修改时间排序，取最新的
-    latest_image = max(image_files, key=os.path.getmtime)
-    return send_file(latest_image, mimetype='image/jpeg')
 
-# ----------------------------- Web接口 -----------------------------
-@app.route('/')
+# ---------------------------------------------------------------- 摄像头
+class CameraStream:
+    """后台线程持续读摄像头并保存最新 JPEG 帧，供 MJPEG 流和前端使用"""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.jpg = None
+        self.ok = False
+        self.error = "未启动"
+        self._thread = None
+
+    def ensure_started(self):
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._loop, name="camera", daemon=True)
+            self._thread.start()
+
+    @staticmethod
+    def _open():
+        import cv2
+
+        for idx in (0, 1, 2):
+            cap = cv2.VideoCapture(idx, cv2.CAP_V4L2)
+            if cap.isOpened():
+                cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+                cap.set(cv2.CAP_PROP_FPS, 15)
+                return cap
+            cap.release()
+        return None
+
+    def _loop(self):
+        import cv2
+
+        cap = None
+        while True:
+            if cap is None:
+                cap = self._open()
+                if cap is None:
+                    self.ok = False
+                    self.error = "摄像头未就绪"
+                    time.sleep(1.0)
+                    continue
+            try:
+                ret, frame = cap.read()
+            except Exception:  # noqa: BLE001
+                ret, frame = False, None
+            if not ret or frame is None:
+                try:
+                    cap.release()
+                except Exception:  # noqa: BLE001
+                    pass
+                cap = None
+                self.ok = False
+                self.error = "读取画面失败"
+                time.sleep(0.5)
+                continue
+            ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 78])
+            if ok:
+                with self.lock:
+                    self.jpg = buf.tobytes()
+                self.ok = True
+                self.error = ""
+            time.sleep(0.03)
+
+
+cam = CameraStream()
+
+
+# ---------------------------------------------------------------- 启动初始化
+_boot_lock = threading.Lock()
+_booted = False
+
+
+@app.before_request
+def _boot():
+    global _booted
+    if _booted:
+        return
+    with _boot_lock:
+        if _booted:
+            return
+        arm.start()
+        kin.init()
+        _booted = True
+
+
+# ---------------------------------------------------------------- 状态
+def build_state():
+    with arm.lock:
+        joints = list(arm.joints)
+        tcp = list(arm.tcp)
+        moving = arm.moving
+        estop = arm.estop
+        arm_ready = arm.arm is not None
+        arm_error = arm.error
+        status = arm.status
+    points = load_teach_points()
+    calib = load_calibration()
+    return {
+        "joints": joints,
+        "tcp": [round(v, 4) for v in tcp],
+        "moving": moving,
+        "estop": estop,
+        "status": status,
+        "arm_ready": arm_ready,
+        "arm_error": arm_error,
+        "kin_ready": kin.is_ready(),
+        "kin_error": kin.last_error or kin.build_error,
+        "camera": {"ok": cam.ok, "error": cam.error},
+        "home": list(read_xyt()[0]),
+        "limits": {"joints": robot.JOINT_LIMITS, "gripper": list(robot.GRIPPER_LIMITS)},
+        "teach_count": len(points),
+        "calibrated": bool(calib),
+        "calibration": (
+            {"rmse_mm": round(calib.get("rmse_mm", 0), 3), "n": calib.get("n")} if calib else None
+        ),
+        "ts": round(time.time(), 2),
+    }
+
+
+def _json_body():
+    return request.get_json(force=True, silent=True) or {}
+
+
+# ---------------------------------------------------------------- 页面与静态资源
+@app.route("/")
 def index():
-    return render_template('index.html')
+    return render_template("index.html")
 
-if __name__ == '__main__':
-    # 创建static目录
-    os.makedirs("static", exist_ok=True)
-    
-    # 创建默认黑色图片
-    import cv2
-    import numpy as np
-    default_img = np.zeros((480, 640, 3), dtype=np.uint8)
-    cv2.putText(default_img, "电子元件智能分拣系统", (160, 200), 
-               cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 255, 0), 3)
-    cv2.putText(default_img, "点击开始分拣", (240, 260), 
-               cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
-    cv2.imwrite("static/default.jpg", default_img)
-    
-    app.run(host='0.0.0.0', port=5000, debug=False, threaded=True)
+
+@app.route("/api/state")
+def api_state():
+    return jsonify(build_state())
+
+
+@app.route("/api/events")
+def api_events():
+    def gen():
+        try:
+            while True:
+                payload = json.dumps(build_state(), ensure_ascii=False)
+                yield "data: %s\n\n" % payload
+                time.sleep(0.2)
+        except GeneratorExit:
+            return
+
+    return Response(
+        gen(),
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@app.route("/api/robot")
+def api_robot():
+    d = _moveit_dir()
+    if not d:
+        return jsonify({"ok": False, "error": "未找到 dofbot.urdf，检查路径: %s" % ", ".join(MOVEIT_DIRS)})
+    path = os.path.join(d, "urdf", "dofbot.urdf")
+    with open(path, "r", encoding="utf-8") as f:
+        urdf = f.read()
+    # 把 package://dofbot_moveit/meshes/xxx.STL 改写成 /api/mesh/xxx.STL
+    urdf = urdf.replace("package://dofbot_moveit/meshes/", "/api/mesh/")
+    return jsonify({"ok": True, "urdf": urdf})
+
+
+@app.route("/api/mesh/<path:name>")
+def api_mesh(name):
+    d = _moveit_dir()
+    if not d:
+        abort(404)
+    mesh_dir = os.path.join(d, "meshes")
+    safe = os.path.basename(name)
+    if not os.path.isfile(os.path.join(mesh_dir, safe)):
+        abort(404)
+    return send_from_directory(mesh_dir, safe, max_age=86400)
+
+
+@app.route("/api/video_feed")
+def api_video_feed():
+    cam.ensure_started()
+
+    def gen():
+        try:
+            while True:
+                with cam.lock:
+                    jpg = cam.jpg
+                if jpg:
+                    yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpg + b"\r\n"
+                time.sleep(0.066)
+        except GeneratorExit:
+            return
+
+    return Response(gen(), mimetype="multipart/x-mixed-replace; boundary=frame")
+
+
+# ---------------------------------------------------------------- 控制接口
+@app.route("/api/joint", methods=["POST"])
+def api_joint():
+    data = _json_body()
+    try:
+        ok, msg = arm.jog(data.get("servo"), data.get("angle"), data.get("time_ms", robot.JOG_TIME_MS))
+    except Exception as e:  # noqa: BLE001
+        ok, msg = False, str(e)
+    return jsonify({"ok": ok, "error": msg})
+
+
+@app.route("/api/gripper", methods=["POST"])
+def api_gripper():
+    data = _json_body()
+    ok, msg = arm.jog(6, data.get("angle"), data.get("time_ms", 300))
+    return jsonify({"ok": ok, "error": msg})
+
+
+@app.route("/api/home", methods=["POST"])
+def api_home():
+    joints, _ = read_xyt()
+    ok, msg = arm.move_to(joints, 2500, "回初始位")
+    return jsonify({"ok": ok, "error": msg, "joints": joints})
+
+
+@app.route("/api/ik", methods=["POST"])
+def api_ik():
+    data = _json_body()
+    try:
+        x = float(data.get("x"))
+        y = float(data.get("y"))
+        z = float(data.get("z", 0.15))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "坐标参数无效"})
+    execute = bool(data.get("execute", False))
+    try:
+        joints5 = kin.ik(x, y, z)
+    except Exception as e:  # noqa: BLE001
+        return jsonify({"ok": False, "error": str(e)})
+    clamped = []
+    clipped = False
+    for j, (lo, hi) in zip(joints5, robot.JOINT_LIMITS):
+        cj = max(lo, min(hi, j))
+        if abs(cj - j) > 0.05:
+            clipped = True
+        clamped.append(round(cj, 1))
+    result = {
+        "ok": True,
+        "joints": [round(j, 1) for j in joints5],
+        "clamped_joints": clamped,
+        "clipped": clipped,
+        "target": [x, y, z],
+    }
+    if execute:
+        with arm.lock:
+            grip = arm.joints[5]
+        ok, msg = arm.move_to(clamped + [grip], 2500, "笛卡尔移动(%.3f, %.3f)" % (x, y))
+        result["executed"] = ok
+        result["message"] = msg
+    return jsonify(result)
+
+
+@app.route("/api/estop", methods=["POST"])
+def api_estop():
+    arm.estop_on()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/estop/clear", methods=["POST"])
+def api_estop_clear():
+    arm.estop_clear()
+    return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------- 标定点 & 标定拟合
+@app.route("/api/teach_points", methods=["GET", "DELETE"])
+def api_teach_points():
+    if request.method == "DELETE":
+        save_teach_points([])
+        return jsonify({"ok": True, "count": 0})
+    points = load_teach_points()
+    return jsonify({"ok": True, "count": len(points), "points": points})
+
+
+@app.route("/api/teach_point", methods=["POST"])
+def api_teach_point():
+    data = _json_body()
+    try:
+        u = float(data.get("u"))
+        v = float(data.get("v"))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "像素坐标无效"})
+    with arm.lock:
+        tcp = [round(val, 5) for val in arm.tcp]
+        joints = list(arm.joints)
+    points = load_teach_points()
+    points.append({"u": round(u, 2), "v": round(v, 2), "tcp": tcp, "joints": joints, "ts": time.time()})
+    save_teach_points(points)
+    return jsonify({"ok": True, "count": len(points), "tcp": tcp})
+
+
+@app.route("/api/calibrate/fit", methods=["POST"])
+def api_calibrate_fit():
+    points = load_teach_points()
+    try:
+        result = fit_homography(points)
+    except Exception as e:  # noqa: BLE001
+        return jsonify({"ok": False, "error": str(e)})
+    save_calibration(result)
+    return jsonify({"ok": True, "rmse_mm": result["rmse_mm"], "max_err_mm": result["max_err_mm"], "n": result["n"]})
+
+
+@app.route("/api/calibration")
+def api_calibration():
+    calib = load_calibration()
+    if not calib:
+        return jsonify({"ok": False, "error": "尚未标定"})
+    return jsonify({"ok": True, "calibration": calib})
+
+
+if __name__ == "__main__":
+    cam.ensure_started()
+    print("=" * 60)
+    print("DOFBOT 机械臂数字孪生控制台: http://0.0.0.0:5000")
+    print("提示: 请确保已 source setenv.sh 且 dofbot_server 正在运行")
+    print("=" * 60)
+    app.run(host="0.0.0.0", port=5000, debug=False, threaded=True)
