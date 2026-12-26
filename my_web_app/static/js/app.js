@@ -26,13 +26,13 @@ let graspDetectMsg = '未识别';
 let sseConnected = true;
 
 // ------------------------------------------------------------ 日志 / 提示
-const LOG_ICONS = { ok: '✓', warn: '!', err: '×', info: 'i' };
+const LOG_TAGS = { ok: '[OK]', warn: '[WARN]', err: '[ERROR]', info: '[INFO]' };
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-// 去掉历史消息前缀里的表情/符号，日志统一用小型图标 + 文字颜色区分
+// 去掉历史消息前缀里的表情/符号，日志统一用 [级别] 前缀 + 文字颜色区分
 function cleanLogMsg(msg) {
   return String(msg)
     .replace(/^[\s\u2190-\u21FF\u2300-\u27BF\u2B00-\u2BFF\u{1F000}-\u{1FAFF}\uFE0F\u25A0-\u25FF]+/u, '')
@@ -45,23 +45,26 @@ function log(msg, cls = '') {
   const now = new Date();
   const t = now.toTimeString().slice(0, 8);
   const text = cleanLogMsg(msg) || String(msg);
+  const tag = LOG_TAGS[level];
   const row = document.createElement('div');
   row.className = `log-row ${level}`;
   row.setAttribute('role', 'button');
   row.tabIndex = 0;
   row.title = '点击复制';
-  row.innerHTML = `<span class="log-ico">${LOG_ICONS[level]}</span><span class="log-time">${t}</span><span class="log-msg">${escapeHtml(text)}</span>`;
+  row.innerHTML = `<span class="log-tag">${tag}</span><span class="log-time">${t}</span>`
+    + `<span class="log-msg">${escapeHtml(text)}</span>`;
   const copy = () => {
-    copyText(`[${t}] ${text}`);
+    copyText(`${tag} [${t}] ${text}`);
     toast('已复制日志', 'ok', 1500);
   };
   row.addEventListener('click', copy);
   row.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); copy(); }
   });
-  el.prepend(row);
-  while (el.childElementCount > 120) el.removeChild(el.lastChild);
-  el.scrollTop = 0;
+  el.appendChild(row);
+  while (el.childElementCount > 300) el.removeChild(el.firstChild);
+  const auto = $('log-auto');
+  if (!auto || auto.checked) el.scrollTop = el.scrollHeight;
 }
 
 async function copyText(text) {
@@ -118,7 +121,7 @@ async function postJSON(url, body) {
 const wrap = $('canvas-wrap');
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
-renderer.setSize(wrap.clientWidth, wrap.clientHeight);
+renderer.setSize(Math.max(1, wrap.clientWidth), Math.max(1, wrap.clientHeight));
 wrap.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -330,12 +333,36 @@ async function queueJog(servo, angle) {
 
 // ------------------------------------------------------------ 状态同步
 function renderStatus(s) {
+  // 顶栏：连接状态 + 运行模式（小圆点 + 文字）
+  const connDot = $('conn-dot');
+  const connText = $('conn-text');
+  if (connDot && connText) {
+    connDot.className = 'dot ' + (sseConnected ? 'ok' : 'err');
+    connText.textContent = sseConnected ? '已连接' : '连接断开';
+    connText.style.color = sseConnected ? '' : '#ff8f94';
+  }
+  let mode = '空闲';
+  let modeCls = '';
+  if (!sseConnected) { mode = '离线'; modeCls = 'err'; }
+  else if (s) {
+    if (s.estop) { mode = '已急停'; modeCls = 'err'; }
+    else if (s.grasp && s.grasp.active) { mode = '抓取中'; modeCls = 'run'; }
+    else if (graspDetecting) { mode = '识别中'; modeCls = 'run'; }
+    else if (s.moving) { mode = '运动中'; modeCls = 'run'; }
+  }
+  const modeDot = $('mode-dot');
+  const modeText = $('mode-text');
+  if (modeDot) modeDot.className = 'dot' + (modeCls ? ' ' + modeCls : '');
+  if (modeText) {
+    modeText.textContent = mode;
+    modeText.style.color = modeCls === 'err' ? '#ff8f94' : '';
+  }
+
+  // 异常状态标签：只显示离线/未就绪等异常
   const box = $('status-tags');
   if (!box) return;
   const tags = [];
-  if (!sseConnected) tags.push(['连接中断', 'bad']);
   if (s) {
-    if (s.estop) tags.push(['已急停', 'bad']);
     if (!s.arm_ready) tags.push(['机械臂未就绪', s.arm_error ? 'bad' : 'warn']);
     if (!s.kin_ready) tags.push(['运动学离线', 'warn']);
     if (s.camera && !s.camera.ok) tags.push(['摄像头离线', 'warn']);
@@ -347,7 +374,7 @@ function setGraspStartLoading(active) {
   const btn = $('btn-grasp-start');
   if (!btn) return;
   btn.classList.toggle('is-loading', active);
-  btn.textContent = active ? '抓取中' : '抓取';
+  btn.textContent = active ? '抓取中' : '一键抓取';
 }
 
 function updateControlDisabled(s) {
@@ -366,9 +393,14 @@ function updateControlDisabled(s) {
   document.body.classList.toggle('estop-on', !!s.estop);
   document.querySelectorAll('.step-btn').forEach((b) => { b.disabled = locked; });
 
-  // 一键抓取控件：未选目标也允许点击「抓取」，由点击处理给出提示
+  // 一键抓取：未选目标时置灰但保留点击提示（不执行动作），执行/识别中才真正禁用
+  const hasSelection = selectedTarget !== null && graspTargets.some((t) => t.id === selectedTarget);
+  const canStart = !graspActive && !graspDetecting;
+  const startBtn = $('btn-grasp-start');
   setGraspStartLoading(graspActive);
-  $('btn-grasp-start').disabled = graspActive || graspDetecting;
+  startBtn.disabled = !canStart;
+  startBtn.classList.toggle('is-grey', canStart && !hasSelection);
+  startBtn.setAttribute('aria-disabled', (!canStart || !hasSelection) ? 'true' : 'false');
   $('btn-grasp-stop').disabled = !graspActive;
   $('btn-grasp-detect').disabled = graspActive || graspDetecting;
   document.querySelectorAll('.target-row:not(.empty)').forEach((b) => {
@@ -381,7 +413,7 @@ function onState(s) {
   renderStatus(s);
   document.body.classList.add('ui-ready');
 
-  // TCP 显示
+  // TCP 显示（顶栏）
   if (s.tcp) {
     $('tcp-hint').textContent =
       `TCP x=${s.tcp[0].toFixed(4)} y=${s.tcp[1].toFixed(4)} z=${s.tcp[2].toFixed(4)} m`;
@@ -404,11 +436,13 @@ function onState(s) {
     $('grip-val').textContent = `${Math.round(s.joints[5])}°`;
   }
 
-  // 标定信息
-  $('teach-info').textContent = `标定点 ${s.teach_count}`;
-  $('calib-info').textContent = s.calibrated && s.calibration
+  // 标定信息（面板 + 摄像头角标）
+  const calibText = s.calibrated && s.calibration
     ? `已标定 ${s.calibration.n} 点 · RMSE ${Number(s.calibration.rmse_mm).toFixed(2)} mm`
     : '未标定';
+  $('teach-info').textContent = `标定点 ${s.teach_count}`;
+  $('calib-hud').textContent = calibText;
+  $('calib-info').textContent = calibText;
 
   if (s.grasp) onGraspState(s.grasp);
   updateControlDisabled(s);
@@ -427,7 +461,10 @@ async function detectGraspTargets(showLog = true) {
   graspDetecting = true;
   graspDetectMsg = '识别中…';
   renderGraspTargets();
-  if (state) updateControlDisabled(state);
+  if (state) {
+    renderStatus(state);
+    updateControlDisabled(state);
+  }
   try {
     const res = await fetch('/api/grasp/detect', { method: 'POST' });
     const data = await res.json();
@@ -454,8 +491,30 @@ async function detectGraspTargets(showLog = true) {
     graspDetecting = false;
     renderGraspTargets();
     updateGraspTargetInfo();
-    if (state) updateControlDisabled(state);
+    if (state) {
+      renderStatus(state);
+      updateControlDisabled(state);
+    }
   }
+}
+
+function targetTrait(t) {
+  const u = Number(t.cx) / 640;
+  if (!Number.isFinite(u)) return '';
+  if (u < 0.36) return '左侧';
+  if (u > 0.64) return '右侧';
+  return '中间';
+}
+
+function setGraspStatus(text, dotCls = '') {
+  const el = $('grasp-step');
+  if (el) {
+    el.textContent = text;
+    el.title = text;
+    el.classList.toggle('idle', text === '空闲');
+  }
+  const dot = $('grasp-dot');
+  if (dot) dot.className = 'dot' + (dotCls ? ' ' + dotCls : '');
 }
 
 function renderGraspTargets() {
@@ -480,7 +539,7 @@ function renderGraspTargets() {
     if (!t) {
       const row = document.createElement('div');
       row.className = 'target-row empty';
-      row.innerHTML = `<span class="idx">${i}</span><span class="cls">—</span><span class="coord">—</span>`;
+      row.innerHTML = `<span class="idx">${i}</span><span class="placeholder-line"></span>`;
       box.appendChild(row);
       continue;
     }
@@ -489,7 +548,9 @@ function renderGraspTargets() {
     btn.className = 'target-row' + (selectedTarget === t.id ? ' selected' : '');
     btn.disabled = active || graspDetecting;
     btn.title = `目标 #${t.id} ${t.class_label}：(${t.x.toFixed(4)}, ${t.y.toFixed(4)}) → ${t.place_label}`;
-    btn.innerHTML = `<span class="idx">${t.id}</span><span class="cls">${escapeHtml(t.class_label)}</span>`
+    const trait = targetTrait(t);
+    btn.innerHTML = `<span class="idx">${t.id}</span>`
+      + `<span class="cls">${escapeHtml(t.class_label)}${trait ? ' · ' + trait : ''}</span>`
       + `<span class="coord">${t.x.toFixed(3)}, ${t.y.toFixed(3)}</span>`;
     btn.addEventListener('click', () => selectGraspTarget(t.id));
     box.appendChild(btn);
@@ -522,6 +583,7 @@ function selectGraspTarget(id) {
   selectedTarget = id;
   renderGraspTargets();
   updateGraspTargetInfo();
+  if (state) updateControlDisabled(state);
   log(`已选择目标 #${t.id} ${t.class_label}，坐标 ${t.x.toFixed(3)}, ${t.y.toFixed(3)}`);
 }
 
@@ -559,24 +621,22 @@ function onGraspState(g) {
 
   const total = g.step_total || 7;
   const step = Math.max(0, Math.min(total, g.step || 0));
-  const stepEl = $('grasp-step');
-  stepEl.classList.remove('running', 'ok', 'warn', 'err');
   let text = '空闲';
+  let dotCls = '';
   if (active) {
     text = `步骤 ${step}/${total} ${g.step_label || '准备中'}`;
-    stepEl.classList.add('running');
+    dotCls = 'run';
   } else if (g.result === 'success') {
     text = g.result_text || '抓取完成';
-    stepEl.classList.add('ok');
+    dotCls = 'ok';
   } else if (g.result === 'stopped') {
     text = g.result_text || '已停止';
-    stepEl.classList.add('warn');
+    dotCls = 'warn';
   } else if (g.result === 'error') {
     text = g.result_text || '抓取失败';
-    stepEl.classList.add('err');
+    dotCls = 'err';
   }
-  stepEl.textContent = text;
-  stepEl.title = text;
+  setGraspStatus(text, dotCls);
 
   if (prevResult === 'running' && g.result && g.result !== 'running') {
     toast(text, g.result === 'success' ? 'ok' : g.result === 'stopped' ? 'warn' : 'err');
@@ -684,6 +744,7 @@ function initButtons() {
       if (r.ok) {
         log(`标定完成：${r.n} 点，RMSE ${r.rmse_mm.toFixed(2)} mm，最大误差 ${r.max_err_mm.toFixed(2)} mm`);
         $('calib-info').textContent = `已标定 ${r.n} 点 · RMSE ${r.rmse_mm.toFixed(2)} mm`;
+        $('calib-hud').textContent = `已标定 ${r.n} 点 · RMSE ${r.rmse_mm.toFixed(2)} mm`;
         toast('标定完成', 'ok');
         if (!(state && state.grasp && state.grasp.active)) detectGraspTargets(true);
       } else {
@@ -724,11 +785,7 @@ function initButtons() {
     if (!selectedTarget || !graspTargets.some((t) => t.id === selectedTarget)) {
       log('未选择目标', 'warn');
       toast('请先选择目标', 'warn');
-      const stepEl = $('grasp-step');
-      stepEl.classList.remove('running', 'ok', 'warn', 'err');
-      stepEl.classList.add('warn');
-      stepEl.textContent = '请先选择目标';
-      stepEl.title = '请先选择目标';
+      setGraspStatus('请先选择目标', 'warn');
       return;
     }
     try {
@@ -737,16 +794,14 @@ function initButtons() {
         const msg = r.error || '抓取未开始';
         log(msg, 'warn');
         toast(msg, 'err');
-        const stepEl = $('grasp-step');
-        stepEl.classList.remove('running', 'ok', 'warn', 'err');
-        stepEl.classList.add('err');
-        stepEl.textContent = msg;
-        stepEl.title = msg;
+        setGraspStatus(msg, 'err');
         return;
       }
       $('btn-grasp-stop').disabled = false;
       $('btn-grasp-start').disabled = true;
+      $('btn-grasp-start').classList.remove('is-grey');
       setGraspStartLoading(true);
+      setGraspStatus('准备中…', 'run');
       log(`开始抓取目标 #${r.target_id}`);
       toast('抓取已启动', 'ok', 1500);
     } catch (e) {
@@ -816,6 +871,15 @@ function initButtons() {
       log('解除急停失败：' + e.message, 'err');
       toast('解除急停失败：' + e.message, 'err');
     }
+  });
+
+  $('btn-log-clear').addEventListener('click', () => {
+    $('log').innerHTML = '';
+    toast('日志已清空', 'ok', 1500);
+  });
+  $('log-auto').addEventListener('change', () => {
+    const el = $('log');
+    if ($('log-auto').checked) el.scrollTop = el.scrollHeight;
   });
 }
 
@@ -895,22 +959,147 @@ function animate() {
   renderer.render(scene, camera);
 }
 
+function fitStage() {
+  const stage = $('viewport');
+  const frame = $('cam-frame');
+  if (!stage || !frame) return;
+  const pad = 12;
+  const availW = Math.max(200, stage.clientWidth - pad * 2);
+  const availH = Math.max(150, stage.clientHeight - pad * 2);
+  let w = availW;
+  let h = w * 3 / 4;
+  if (h > availH) {
+    h = availH;
+    w = h * 4 / 3;
+  }
+  frame.style.width = `${Math.round(w)}px`;
+  frame.style.height = `${Math.round(h)}px`;
+}
+
 function onResize() {
-  const w = wrap.clientWidth;
+  fitStage();
+  const w = Math.max(1, wrap.clientWidth);
   const h = Math.max(1, wrap.clientHeight);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   renderer.setSize(w, h);
 }
 
+// ------------------------------------------------------------ 3D 辅助悬浮小窗
+function initTwinPanel() {
+  const panel = $('twin-panel');
+  const stage = $('viewport');
+  const head = $('twin-head');
+  const toggle = $('btn-twin-toggle');
+  if (!panel || !stage || !head || !toggle) return;
+
+  const clampPanel = () => {
+    if (!panel.style.left) return;
+    const sr = stage.getBoundingClientRect();
+    const pr = panel.getBoundingClientRect();
+    const maxX = Math.max(4, sr.width - pr.width - 4);
+    const maxY = Math.max(4, sr.height - pr.height - 4);
+    const x = Math.max(4, Math.min(maxX, parseFloat(panel.style.left) || 4));
+    const y = Math.max(4, Math.min(maxY, parseFloat(panel.style.top) || 4));
+    panel.style.left = `${x}px`;
+    panel.style.top = `${y}px`;
+  };
+
+  let drag = null;
+  head.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    const pr = panel.getBoundingClientRect();
+    const sr = stage.getBoundingClientRect();
+    drag = { dx: e.clientX - pr.left, dy: e.clientY - pr.top };
+    panel.style.right = 'auto';
+    panel.style.bottom = 'auto';
+    panel.style.left = `${pr.left - sr.left}px`;
+    panel.style.top = `${pr.top - sr.top}px`;
+    try { head.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
+    e.preventDefault();
+  });
+  head.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const sr = stage.getBoundingClientRect();
+    const w = panel.offsetWidth;
+    const h = panel.offsetHeight;
+    let x = e.clientX - sr.left - drag.dx;
+    let y = e.clientY - sr.top - drag.dy;
+    x = Math.max(4, Math.min(sr.width - w - 4, x));
+    y = Math.max(4, Math.min(sr.height - h - 4, y));
+    panel.style.left = `${x}px`;
+    panel.style.top = `${y}px`;
+  });
+  const endDrag = (e) => {
+    if (!drag) return;
+    drag = null;
+    try { head.releasePointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
+  };
+  head.addEventListener('pointerup', endDrag);
+  head.addEventListener('pointercancel', endDrag);
+
+  toggle.addEventListener('click', () => {
+    const collapsed = panel.classList.toggle('collapsed');
+    toggle.textContent = collapsed ? '展开' : '收起';
+    clampPanel();
+    requestAnimationFrame(() => { if (!collapsed) onResize(); });
+  });
+  window.addEventListener('resize', clampPanel);
+}
+
+// ------------------------------------------------------------ 日志高度拖动
+function initLogResizer() {
+  const handle = $('log-resizer');
+  const panel = document.querySelector('.panel');
+  const scroll = $('panel-scroll');
+  const logSec = $('log-section');
+  if (!handle || !panel || !scroll || !logSec) return;
+
+  let dragging = false;
+  let startY = 0;
+  let startH = 0;
+  const move = (e) => {
+    if (!dragging) return;
+    const rect = panel.getBoundingClientRect();
+    const maxH = Math.max(110, rect.height - 180);
+    const h = Math.max(110, Math.min(maxH, startH + (startY - e.clientY)));
+    logSec.style.flex = `0 0 ${Math.round(h)}px`;
+    scroll.style.flex = '1 1 0';
+  };
+  const up = () => {
+    if (!dragging) return;
+    dragging = false;
+    document.body.style.userSelect = '';
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+  };
+  handle.addEventListener('pointerdown', (e) => {
+    dragging = true;
+    startY = e.clientY;
+    startH = logSec.getBoundingClientRect().height;
+    document.body.style.userSelect = 'none';
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    e.preventDefault();
+  });
+  handle.addEventListener('dblclick', () => {
+    logSec.style.flex = '';
+    scroll.style.flex = '';
+  });
+}
+
 // ------------------------------------------------------------ 入口
 async function main() {
   initTabs();
+  initTwinPanel();
+  initLogResizer();
   buildSliders();
   initCamera();
   initButtons();
   renderGraspTargets();
   updateGraspTargetInfo();
+  setGraspStatus('空闲', '');
+  onResize();
   setTimeout(() => detectGraspTargets(false), 400);
   window.addEventListener('resize', onResize);
   connectEvents();

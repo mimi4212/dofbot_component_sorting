@@ -18,36 +18,53 @@
 <div id="app">
   <header>
     <div class="brand">DOFBOT 机械臂控制台</div>
+    <div id="tcp-hint" class="header-tcp">TCP x=- y=- z=-</div>
     <div class="header-right">
+      <span class="indicator"><span id="conn-dot" class="dot"></span><span id="conn-text">连接中</span></span>
+      <span class="indicator"><span id="mode-dot" class="dot"></span><span id="mode-text">空闲</span></span>
       <div id="status-tags" class="status-tags"></div>
-      <button id="btn-estop" class="btn-estop">急停</button>
-      <button id="btn-estop-clear" class="btn-estop-clear hidden">解除急停</button>
+      <button id="btn-estop" class="btn-estop" type="button">急停</button>
+      <button id="btn-estop-clear" class="btn-estop-clear hidden" type="button">解除急停</button>
     </div>
   </header>
 
   <main>
-    <section class="viewport">
-      <div id="canvas-wrap"></div>
-      <div id="tcp-hint">TCP x=- y=- z=-</div>
-      <div id="robot-loading">模型加载中…</div>
-      <section class="cam-section">
-        <div id="cam-wrap">
-          <img id="camera" src="/api/video_feed" alt="摄像头">
-          <div id="cam-skeleton" class="cam-skeleton">
-            <span id="cam-fallback">加载中…</span>
+    <section class="viewport" id="viewport">
+      <div class="cam-stage">
+        <div id="cam-frame" class="cam-frame">
+          <div id="cam-wrap">
+            <img id="camera" src="/api/video_feed" alt="摄像头">
+            <div id="cam-skeleton" class="cam-skeleton">
+              <span id="cam-fallback">加载中…</span>
+            </div>
+            <div id="cam-marker" class="hidden"></div>
+            <div id="cam-detections"></div>
+            <div class="cam-hud hud-tl">
+              <span id="teach-info">标定点 0</span>
+              <span id="calib-hud">未标定</span>
+            </div>
+            <div class="cam-hud hud-bl">
+              <span id="pixel-label">像素 —</span>
+              <span>工作区 x ±0.12 · y 0.20–0.36 m</span>
+            </div>
           </div>
-          <div id="cam-marker" class="hidden"></div>
-          <div id="cam-detections"></div>
         </div>
-        <div class="cam-meta">
-          <span id="pixel-label">像素 —</span>
-          <span id="teach-info">标定点 0</span>
+      </div>
+
+      <div id="twin-panel" class="twin-panel">
+        <div id="twin-head" class="twin-head">
+          <span class="twin-title">3D 姿态</span>
+          <button id="btn-twin-toggle" class="twin-toggle" type="button">收起</button>
         </div>
-      </section>
+        <div id="twin-body" class="twin-body">
+          <div id="canvas-wrap"></div>
+          <div id="robot-loading">模型加载中…</div>
+        </div>
+      </div>
     </section>
 
     <aside class="panel">
-      <div class="panel-scroll">
+      <div class="panel-scroll" id="panel-scroll">
         <nav class="tabs" role="tablist" aria-label="功能面板">
           <button class="tab-btn active" type="button" role="tab" aria-selected="true" data-tab="grasp">抓取</button>
           <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="calibrate">标定</button>
@@ -68,7 +85,8 @@
                 <div class="sk sk-row-item"></div>
               </div>
               <div class="sk sk-line"></div>
-              <div class="sk-row sk-row-actions"><span class="sk sk-btn"></span><span class="sk sk-btn"></span><span class="sk sk-step"></span></div>
+              <div class="sk-row sk-row-actions"><span class="sk sk-btn"></span><span class="sk sk-btn"></span></div>
+              <div class="sk-row sk-row-status"><span class="sk sk-dot"></span><span class="sk sk-text"></span></div>
             </div>
             <div class="pane-real">
               <div class="grasp-toolbar">
@@ -78,8 +96,11 @@
               <div id="grasp-targets" class="target-list"></div>
               <div id="grasp-target-info" class="target-info">未选择目标</div>
               <div class="grasp-actions">
-                <button id="btn-grasp-start" class="primary" type="button">抓取</button>
-                <button id="btn-grasp-stop" class="danger" type="button" disabled>停止</button>
+                <button id="btn-grasp-start" class="primary btn-grasp-main" type="button" aria-disabled="true">一键抓取</button>
+                <button id="btn-grasp-stop" class="btn-grasp-stop" type="button" disabled>停止</button>
+              </div>
+              <div class="grasp-status-line">
+                <span id="grasp-dot" class="dot"></span>
                 <span id="grasp-step" class="grasp-step">空闲</span>
               </div>
             </div>
@@ -88,14 +109,14 @@
           <section id="pane-calibrate" class="tab-pane" data-pane="calibrate" role="tabpanel">
             <div class="pane-skeleton" aria-hidden="true">
               <div class="sk sk-line"></div>
-              <div class="sk-row"><span class="sk sk-btn"></span><span class="sk sk-btn"></span><span class="sk sk-btn"></span></div>
+              <div class="sk-row sk-btn-row"><span class="sk sk-btn"></span><span class="sk sk-btn"></span><span class="sk sk-btn"></span></div>
             </div>
             <div class="pane-real">
               <div id="calib-info" class="calib-info">未标定</div>
               <div class="btn-row">
                 <button id="btn-teach" type="button" disabled>记录点</button>
                 <button id="btn-fit" type="button" disabled>标定</button>
-                <button id="btn-teach-clear" class="danger" type="button">清空</button>
+                <button id="btn-teach-clear" class="btn-row-danger" type="button">清空</button>
               </div>
             </div>
           </section>
@@ -163,8 +184,15 @@
         </div>
       </div>
 
-      <section class="log-section">
-        <div class="log-head">日志</div>
+      <div id="log-resizer" class="log-resizer" title="拖动调整日志高度"></div>
+      <section id="log-section" class="log-section">
+        <div class="log-head">
+          <span>日志</span>
+          <div class="log-tools">
+            <label class="log-auto"><input type="checkbox" id="log-auto" checked>自动滚动</label>
+            <button id="btn-log-clear" class="btn-log-clear" type="button">清空</button>
+          </div>
+        </div>
         <div class="log-wrap">
           <div id="log"></div>
           <div id="log-skeleton" class="log-skeleton" aria-hidden="true">
