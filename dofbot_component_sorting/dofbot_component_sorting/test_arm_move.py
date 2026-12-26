@@ -18,20 +18,20 @@ def main():
     right_bottom=[72,60,20,44,90,110]
     top_center=[90,1,79,82,90,100]
     bottom_center=[90,60,22,40,90,110]
-    
+
     slow_time = 2000  # 2秒完成一个动作
 
-    
+
 #     arm.Arm_serial_servo_write6_array(init, slow_time)
 #     sleep(slow_time / 1000 + 0.5)
-    
+
     arm.Arm_serial_servo_write6_array(init, slow_time)
     sleep(slow_time / 1000 + 0.5)
 
-   
+
 #     arm.Arm_serial_servo_write6_array(init, slow_time)
 
-    
+
     print("✅ 慢动作演示完成！")
 
 if __name__ == "__main__":

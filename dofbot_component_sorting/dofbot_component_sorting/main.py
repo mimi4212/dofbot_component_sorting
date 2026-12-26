@@ -36,18 +36,18 @@ def generate_sorting_frames():
     global latest_sorting_frame, frame_lock
     # 立即创建默认画面
     default_frame = np.zeros((480, 640, 3), dtype=np.uint8)
-    cv.putText(default_frame, "电子元件智能分拣系统", (160, 200), 
+    cv.putText(default_frame, "电子元件智能分拣系统", (160, 200),
                cv.FONT_HERSHEY_SIMPLEX, 1.2, (0, 255, 0), 3)
-    cv.putText(default_frame, "等待摄像头初始化...", (190, 260), 
+    cv.putText(default_frame, "等待摄像头初始化...", (190, 260),
                cv.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
-    
+
     while True:
         with frame_lock:
             if latest_sorting_frame is None:
                 frame = default_frame.copy()
             else:
                 frame = latest_sorting_frame.copy()
-        
+
         # 强制编码输出
         try:
             ret, buffer = cv.imencode('.jpg', frame, [cv.IMWRITE_JPEG_QUALITY, 70])
@@ -57,7 +57,7 @@ def generate_sorting_frames():
                        b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
         except Exception as e:
             print(f"视频流编码错误：{e}")
-        
+
         sleep(0.05)  #20帧每秒
 
 @stream_app.route('/video_feed')
@@ -111,7 +111,7 @@ class KinematicClient(Node):
         self.req.tar_z = z
         future = self.cli.call_async(self.req)
         rclpy.spin_until_future_complete(self, future, timeout_sec=timeout_sec)
-        
+
         if future.done() and future.result() is not None:
             joints = [
                 future.result().joint1,
@@ -272,16 +272,16 @@ def calculate_gripper_angles(name, w, h):
     #安全限制
     open_angle=max(config["min_open"], min(config["max_open"], open_angle))
     close_angle = config["close_angle"]
-    
+
     print(f"      📏 元件尺寸：{int(w)}x{int(h)} 像素，夹取宽度：{int(grip_width)} 像素")
     print(f"      🤖 夹爪参数：张开 {int(open_angle)}°，闭合 {int(close_angle)}°")
-    
+
     return int(open_angle), int(close_angle)
 
 def capture_and_analyze(cap, identifier, save_path=None):
     """拍照并分析所有元件"""
     global latest_sorting_frame, frame_lock
-    
+
     #清空摄像头缓冲区
     for _ in range(5):
         ret, frame = cap.read()
@@ -299,13 +299,13 @@ def capture_and_analyze(cap, identifier, save_path=None):
             break
         print(f"   ⚠️  拍照失败，重试第 {retry+1} 次...")
         sleep(0.5)
-    
+
     if not ret or img is None:
         print("   ❌ 拍照失败")
         return None, []
-    
+
     img = cv.resize(img, (640, 480))
-    
+
     try:
         img_draw, components = identifier.get_pos(img)
         with frame_lock:
@@ -564,11 +564,11 @@ def main():
                             latest_sorting_frame = test_img.copy()
                         break
                     test_cap.release()
-            
+
             if cap is None:
                 print("   ❌ 摄像头打开失败，跳过本轮")
                 continue
-            
+
             try:
                 #拍照，分析
                 print("   📸 拍照并分析...")
@@ -592,7 +592,7 @@ def main():
                     print(f"\n   👉 处理第 {i+1}/{len(components)} 个：{name}")
                     # 智能计算该元件的夹爪角度
                     gripper_open_angle, gripper_close_angle = calculate_gripper_angles(name, w, h)
-                    
+
                     # 检查放置位置（同类多件时在主/备用槽位间轮换）
                     if name not in PLACE_POSITIONS:
                         print(f"      ⚠️  未知元件类型，跳过")
@@ -626,14 +626,14 @@ def main():
                     if ok:
                         success_count += 1
                         place_slot_count[name] = place_slot_count.get(name, 0) + 1
-                
+
                 print(f"\n   📊 本轮分拣完成：成功 {success_count}/{len(components)} 个")
-                
+
                 #回到初始位置
                 print(f"\n   🔙 回到初始位置，准备下一轮...")
                 arm.Arm_serial_servo_write6_array(init_joints, MOVE_SPEED)
                 sleep(2.5)
-            
+
             finally:
                 #每一轮用完都释放摄像头资源
                 if cap is not None:
@@ -642,7 +642,7 @@ def main():
                 sleep(1)
         if round_count >= MAX_ROUNDS:
             print(f"\n⚠️  已达到最大循环次数 ({MAX_ROUNDS})，程序结束")
-    
+
     except KeyboardInterrupt:
         print("\n👋 收到 Ctrl+C，用户主动退出程序")
     except Exception as e:
@@ -661,7 +661,7 @@ def main():
                 sleep(2.5)
             except:
                 pass
-        
+
         print("\n✅ 程序正常结束")
 
 if __name__ == "__main__":

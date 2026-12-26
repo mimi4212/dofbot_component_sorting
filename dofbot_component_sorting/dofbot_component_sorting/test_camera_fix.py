@@ -18,16 +18,16 @@ for backend in backends:
     for idx in indices:
         print(f"\n尝试打开摄像头 {idx}，后端：{backend}")
         cap = cv.VideoCapture(idx, backend)
-        
+
         # 关键：设置缓冲区大小为1，解决超时问题
         cap.set(cv.CAP_PROP_BUFFERSIZE, 1)
         cap.set(cv.CAP_PROP_FRAME_WIDTH, 640)
         cap.set(cv.CAP_PROP_FRAME_HEIGHT, 480)
         cap.set(cv.CAP_PROP_FPS, 15)  # 降低帧率，提高稳定性
-        
+
         if cap.isOpened():
             print(f"✅ 摄像头 {idx} 打开成功！")
-            
+
             # 尝试读取10帧
             for i in range(10):
                 ret, img = cap.read()
@@ -41,7 +41,7 @@ for backend in backends:
                 else:
                     print(f"   第 {i+1} 帧读取失败，重试...")
                     time.sleep(0.5)
-            
+
             cap.release()
         else:
             print(f"❌ 摄像头 {idx} 打开失败")

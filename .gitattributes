@@ -1,0 +1,17 @@
+# 统一使用 LF 换行，避免 Windows/Linux 混用时脚本出现 ^M 或 git diff 噪声
+* text=auto eol=lf
+
+# 二进制文件不做换行转换
+*.jpg binary
+*.jpeg binary
+*.png binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.om binary
+*.onnx binary
+*.pt binary
+*.bin binary
+*.zip binary
+*.pdf binary
+*.so binary

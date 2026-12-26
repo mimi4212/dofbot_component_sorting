@@ -81,7 +81,7 @@ class ArmCalibration:
             return image
         try:
             dp_np = np.array(dp, dtype=np.float32)
-            
+
             if dp_np.ndim == 1:
                 if len(dp_np) == 8:
                     dp_np = dp_np.reshape(4, 2)
@@ -89,25 +89,25 @@ class ArmCalibration:
                     return image
             elif dp_np.ndim == 3:
                 dp_np = dp_np.squeeze()
-            
+
             if dp_np.shape != (4, 2):
                 return image
 
             sum_xy = np.sum(dp_np, axis=1)
             upper_left = dp_np[np.argmin(sum_xy)]
             lower_right = dp_np[np.argmax(sum_xy)]
-            
+
             diff_xy = np.diff(dp_np, axis=1)
             upper_right = dp_np[np.argmin(diff_xy)]
             lower_left = dp_np[np.argmax(diff_xy)]
 
             pts1 = np.float32([upper_left, lower_left, lower_right, upper_right])
             pts2 = np.float32([[0, 0], [0, 480], [640, 480], [640, 0]])
-            
+
             M = cv.getPerspectiveTransform(pts1, pts2)
             Transform_img = cv.warpPerspective(image, M, (640, 480))
             return Transform_img
-            
+
         except Exception as e:
             print("透视变换失败，返回原图。");
             return image
@@ -117,8 +117,8 @@ class ArmCalibration:
         xy: 标定的中心关节角度 [joint1,joint2]
         返回：[joint1,joint2]
         """
-        dx = x - 320  
-        dy = y - 240  
+        dx = x - 320
+        dy = y - 240
 
         joint1 = xy[0] + dx / thresh
         joint2 = xy[1] + dy / thresh
@@ -160,7 +160,7 @@ def read_XYT(rf_path):
                 print(line[:index]+":"+line[index + 1:]);
     except:
         pass
-    
+
     joints = []
     try:
         print("读取到的关节：")
@@ -177,10 +177,10 @@ def read_XYT(rf_path):
             ]
         except:
             joints = [90, 135, 0, 0, 90, 30]
-    
+
     try:
         thresh = int(dict_data.get("thresh", 140))
     except:
         thresh = 140
-    
+
     return joints, thresh

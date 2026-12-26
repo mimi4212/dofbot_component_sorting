@@ -39,7 +39,7 @@ def main():
         import traceback
         traceback.print_exc()
         return
-    
+
     print("\n📷 步骤2：打开摄像头...")
     cap = None
     for ii in range(0, 5):
@@ -54,11 +54,11 @@ def main():
                 break
             else:
                 test_cap.release()
-    
+
     if cap is None:
         print("❌ 所有摄像头都无法打开！")
         return
-    
+
     # 设置分辨率
     cap.set(cv.CAP_PROP_FRAME_WIDTH, 640)
     cap.set(cv.CAP_PROP_FRAME_HEIGHT, 480)
@@ -74,7 +74,7 @@ def main():
     frame_count = 0
     save_interval = 2  # 每2秒保存一张
     last_save_time = 0
-    
+
     try:
         while cap.isOpened():
             ret, img = cap.read()
@@ -92,11 +92,11 @@ def main():
             try:
                 # 【关键】直接用 ComponentIdentify 的 get_pos 方法
                 img_draw, msg = identifier.get_pos(img)
-                
+
                 # 在画面上画提示
-                cv.putText(img_draw, f"Frame: {frame_count}", (10, 30), 
+                cv.putText(img_draw, f"Frame: {frame_count}", (10, 30),
                            cv.FONT_HERSHEY_SIMPLEX, 0.7, (255, 0, 0), 2)
-                
+
                 # 打印检测到的元件
                 if msg:
                     print(f"   🎯 检测到元件：{msg}")
@@ -106,7 +106,7 @@ def main():
                 import traceback
                 traceback.print_exc()
                 img_draw = img.copy()
-                cv.putText(img_draw, "Inference Error", (10, 30), 
+                cv.putText(img_draw, "Inference Error", (10, 30),
                            cv.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
 
             # ---------------------- 定期保存图片 ----------------------

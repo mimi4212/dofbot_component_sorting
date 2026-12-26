@@ -22,7 +22,7 @@ class ComponentIdentify:
         if not test_mode:
             from ais_bench.infer.interface import InferSession
             self.model = InferSession(0, "/home/HwHiAiUser/E2ESamples/src/E2E-Sample/ros2_robot_arm/dofbot_component_sorting/model/yolov5s_component.om")
-        
+
     def _load_calibration(self):
         """加载像素->世界坐标单应矩阵；没有标定文件时退回旧的线性近似公式"""
         try:
@@ -48,7 +48,7 @@ class ComponentIdentify:
                 return float(x), float(y)
         # 兜底：旧的线性近似公式（误差很大，仅保证无标定时仍能运行）
         return (u - 320) / 4000.0, ((480 - v) / 3000.0) * 0.8 + 0.19
-        
+
     def _load_labels(self, path):
         """加载标签"""
         labels=[]
@@ -63,7 +63,7 @@ class ComponentIdentify:
             print(f"标签读取失败：{e}")
             labels=["battery","switch1","switch2","cement_resistor","capacitor","relay"]
         return {i: label for i, label in enumerate(labels)}
-    
+
     def get_pos(self, img):
         """
         识别电子元件并返回坐标和尺寸

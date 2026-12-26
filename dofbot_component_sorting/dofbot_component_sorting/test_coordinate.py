@@ -76,27 +76,27 @@ try:
         if not ret:
             sleep(0.1)
             continue
-        
+
         img = cv.resize(img, (640, 480))
         current_time = time()
-        
+
         # 每隔3秒分析一次
         if current_time - last_save_time > 3:
             frame_count += 1
             last_save_time = current_time
-            
+
             # 推理
             img_draw, components = identifier.get_pos(img)
-            
+
             # 画参考线
             cv.line(img_draw, (320, 0), (320, 480), (255, 0, 0), 2)  # 垂直中线
             cv.line(img_draw, (0, 240), (640, 240), (255, 0, 0), 2)  # 水平中线
             cv.circle(img_draw, (320, 240), 10, (0, 0, 255), -1)  # 中心点
-            
+
             # 保存图片
             save_path = os.path.join(OUTPUT_DIR, f"coord_test_{frame_count:03d}.jpg")
             cv.imwrite(save_path, img_draw)
-            
+
             # 打印坐标
             print(f"\n📸 第 {frame_count} 张照片已保存：{save_path}")
             if components:
@@ -105,11 +105,11 @@ try:
                     # 反推像素坐标
                     cx_pixel = 320 + x * 4000
                     cy_pixel = 480 - ((y - 0.19) / 0.8 * 3000)
-                    
+
                     # 当前公式的关节角度
                     joint1_current = init_joints[0] + x * threshold
                     joint2_current = init_joints[1] + y * threshold
-                    
+
                     print(f"  {i+1}. {name}")
                     print(f"     归一化坐标：x={x:.5f}, y={y:.5f}")
                     print(f"     像素坐标：cx={cx_pixel:.1f}, cy={cy_pixel:.1f}")
@@ -117,7 +117,7 @@ try:
                     print(f"     💡 请手动控制机械臂到这里，告诉我正确的 joint1,joint2")
             else:
                 print("   未检测到元件")
-        
+
         sleep(0.1)
 
 except KeyboardInterrupt:

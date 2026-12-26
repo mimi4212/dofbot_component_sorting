@@ -1,6 +1,0 @@
-battery
-capacitor
-cement_resistor
-relay
-switch1
-switch2
