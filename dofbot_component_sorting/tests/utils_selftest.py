@@ -34,7 +34,7 @@ def test_1_file_io():
 
 
     # 测试路径
-    test_config_path = os.path.join(project_root, "config", "test_XYT.txt")
+    test_config_path = os.path.join(project_root, "config", "xyt_test.txt")
 
     # 1. 写入测试数据
     test_joints = [93, 128, 0, 0, 90, 30]
@@ -94,7 +94,7 @@ def test_3_perspective_transform():
         # 1. 初始化标定类
         calib = ArmCalibration()
 
-        # 2. 模拟4个角点（dp.bin的数据）
+        # 2. 模拟4个角点（camera_dp.bin的数据）
         dp = np.array([[86, 31], [18, 426], [609, 427], [537, 31]], dtype=np.float32)
 
         # 3. 生成一张测试图（画个矩形）

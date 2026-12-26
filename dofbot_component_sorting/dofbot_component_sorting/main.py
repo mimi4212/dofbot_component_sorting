@@ -520,7 +520,7 @@ def main():
         arm = Arm_Lib.Arm_Device()
         #读取标定参数
         print("   读取标定参数...")
-        XYT_path = os.path.join(CONFIG_DIR, "XYT_config.txt")
+        XYT_path = os.path.join(CONFIG_DIR, "xyt_config.txt")
         init_joints, threshold = read_XYT(XYT_path)
         print(f"   ✅ 标定参数读取成功")
         print(f"      初始关节角度：{init_joints}")

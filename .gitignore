@@ -1,9 +1,10 @@
-# ----------------------------- 板端备份 / 参考 / 训练大文件（不纳入仓库） -----------------------------
-开发板/
-dofbot_ref/
+# 本地大文件与备份（不纳入仓库）
+board_backup/
+reference/
 training/
+artifacts/
 
-# ----------------------------- IDE / 缓存 / 系统文件 -----------------------------
+# IDE / 缓存 / 系统文件
 .idea/
 .vscode/
 .ipynb_checkpoints/
@@ -14,14 +15,12 @@ __pycache__/
 .DS_Store
 Thumbs.db
 
-# ----------------------------- 运行期生成物 -----------------------------
-# 项目根目录下拉取的测试/分析图片
-/round_*_analyze.jpg
-/test_camera_*.jpg
-# 分拣主程序与单测脚本的输出图片/日志
+# 运行期输出与临时文件
 /dofbot_component_sorting/output/
 /dofbot_component_sorting/dofbot_component_sorting/output/
 /dofbot_component_sorting/dofbot_component_sorting/test_camera_*.jpg
+/dofbot_component_sorting/tests/test_camera_*.jpg
+/round_*_analyze.jpg
+/test_camera_*.jpg
 *.log
-# 临时截图目录
 .screenshots/

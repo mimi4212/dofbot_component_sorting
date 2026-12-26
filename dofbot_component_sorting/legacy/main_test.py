@@ -23,8 +23,8 @@ def main(args=None):
     print("project_root:"+project_root+"\n")
     # ====================== 1. 路径配置 ======================
     config_dir = os.path.join(project_root, "config")
-    xyt_path = os.path.join(config_dir, "XYT_config.txt")
-    dp_path = os.path.join(config_dir, "dp.bin")
+    xyt_path = os.path.join(config_dir, "xyt_config.txt")
+    dp_path = os.path.join(config_dir, "camera_dp.bin")
     print("config_dir:"+config_dir+"\n")
     print("xyt_path:"+xyt_path+"\n")
     print("dp_path:"+dp_path+"\n")

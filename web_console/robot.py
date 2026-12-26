@@ -27,7 +27,7 @@ PROJECT_ROOT = os.environ.get(
     os.path.join(ROS2_ROOT, "dofbot_component_sorting"),
 )
 CONFIG_DIR = os.path.join(PROJECT_ROOT, "config")
-XYT_PATH = os.path.join(CONFIG_DIR, "XYT_config.txt")
+XYT_PATH = os.path.join(CONFIG_DIR, "xyt_config.txt")
 TEACH_PATH = os.path.join(CONFIG_DIR, "teach_points.json")
 CALIB_PATH = os.path.join(CONFIG_DIR, "calibration.json")
 
@@ -166,7 +166,7 @@ def lift_tip(servo5, height):
 
 # ---------------------------------------------------------------- 标定文件读写
 def read_xyt(path=None):
-    """解析 XYT_config.txt（joint1=.. 格式），返回 ([6 个舵机角], thresh)"""
+    """解析 xyt_config.txt（joint1=.. 格式），返回 ([6 个舵机角], thresh)"""
     path = path or XYT_PATH
     joints = list(DEFAULT_JOINTS)
     thresh = 140

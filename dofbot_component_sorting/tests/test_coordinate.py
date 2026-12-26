@@ -21,7 +21,7 @@ os.makedirs(OUTPUT_DIR, exist_ok=True)
 from dofbot_component_sorting.utils import ComponentIdentify, read_XYT
 
 # 读取标定参数
-XYT_path = os.path.join(PROJECT_ROOT, "config", "XYT_config.txt")
+XYT_path = os.path.join(PROJECT_ROOT, "config", "xyt_config.txt")
 init_joints, threshold = read_XYT(XYT_path)
 print(f"✅ 标定参数：")
 print(f"   初始关节：{init_joints}")
