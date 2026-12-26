@@ -233,11 +233,12 @@ def fit_homography(points):
     sol, _, _, _ = np.linalg.lstsq(A, dst, rcond=None)
     if not np.all(np.isfinite(sol)):
         raise ValueError("标定拟合失败（标定点可能共线，请分散摆放）")
-    cx, cy = sol[0], sol[1]
+    # sol 形状为 (3,2)：sol[k][j] = 第 k 个输入基(u,v,1) 对第 j 个输出(x,y) 的系数
+    # H 的行是输出维度：x = H[0]·[u,v,1]，y = H[1]·[u,v,1]
     H = np.array(
         [
-            [cx[0], cx[1], cx[2]],
-            [cy[0], cy[1], cy[2]],
+            [sol[0][0], sol[1][0], sol[2][0]],
+            [sol[0][1], sol[1][1], sol[2][1]],
             [0.0, 0.0, 1.0],
         ],
         dtype=np.float64,
