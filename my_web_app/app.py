@@ -328,7 +328,8 @@ def api_step():
         dx = float(data.get("dx", 0.0))
         dy = float(data.get("dy", 0.0))
         time_ms = int(data.get("time_ms", 800))
-        hover = max(0.0, min(0.08, float(data.get("hover_mm", 0.0)) / 1000.0))
+        # hover_mm 可为负（-30~+80mm）：负值表示相对台面下压（测量真实指尖与台面偏差用）
+        hover = max(-0.03, min(0.08, float(data.get("hover_mm", 0.0)) / 1000.0))
     except (TypeError, ValueError):
         return jsonify({"ok": False, "error": "步进参数无效"})
     with arm.lock:

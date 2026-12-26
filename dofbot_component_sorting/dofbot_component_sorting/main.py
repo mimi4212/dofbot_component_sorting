@@ -83,7 +83,7 @@ try:
         ComponentIdentify,
         read_XYT
     )
-    from dofbot_component_sorting.utils.arm_kin import fk_tip
+    from dofbot_component_sorting.utils.arm_kin import fk_tip, lift_tip
     print("✅ 成功导入所有工具")
 except Exception as e:
     print(f"❌ 导入失败：{e}")
@@ -205,6 +205,8 @@ GRIPPER_SPEED=800
 LIFT_SPEED=1000
 # 初始位->目标位的关节插值比例，取 80% 处作为悬空过渡位（尖端约在台面上方 3.5cm）
 APPROACH_BLEND=0.8
+# 抓取下压补偿（毫米）：IK 关节对应“模型尖端 z=0”，实测真实指尖比模型高多少就压多少
+GRASP_DROP_MM=float(os.environ.get("DOFBOT_GRASP_DROP_MM", "10"))
 # 最多分拣轮次
 MAX_ROUNDS=3
 
@@ -283,6 +285,13 @@ def grab_component(arm, init_joints, target_joints, place_joints, gripper_open_a
     if any(v < 0 or v > 180 for v in base5):
         print(f"   ❌ IK 关节超出范围：{[round(v, 1) for v in base5]}，跳过")
         return False
+    # 下压补偿：保持 xy 不变，把尖端再竖直压低 GRASP_DROP_MM（真实指尖比模型尖端高时用于贴到台面）
+    if GRASP_DROP_MM > 0:
+        lowered = lift_tip(base5, -GRASP_DROP_MM / 1000.0)
+        if lowered is not None:
+            base5 = [float(v) for v in lowered[:5]]
+        else:
+            print("   ⚠️ 下压补偿求解失败，使用 IK 原始关节")
     home5 = [float(v) for v in init_joints[:5]]
     wp = _blend_joints5(home5, base5, APPROACH_BLEND)
     tgt = [int(round(v)) for v in base5]

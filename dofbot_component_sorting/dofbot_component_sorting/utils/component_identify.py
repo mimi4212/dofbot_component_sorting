@@ -106,10 +106,14 @@ class ComponentIdentify:
             # 计算宽高（像素）
             w = abs(x2 - x1)
             h = abs(y2 - y1)
-            # 转换为机械臂坐标（单应矩阵标定，未标定时退回旧公式）
+            # 转换为机械臂坐标（仿射/单应标定，未标定时退回旧公式）
             wx, wy = self.pixel_to_world(cx, cy)
             x = round(wx, 5)
             y = round(wy, 5)
+            # 工作区合理性过滤：防止画面边缘误检/外推异常导致机械臂乱跑
+            if not (-0.12 <= x <= 0.12 and 0.20 <= y <= 0.36):
+                print(f"⚠️ 忽略工作区外的检测：{names[int(cls_id)]} ({x:.3f}, {y:.3f})")
+                continue
             # 存入列表
             components.append((names[int(cls_id)], x, y, w, h, cx, cy))
         return drawed_res, components

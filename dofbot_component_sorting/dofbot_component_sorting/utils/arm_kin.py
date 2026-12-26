@@ -90,7 +90,7 @@ def _solve3(a, b):
 def lift_tip(servo5, height):
     """保持夹爪尖端 xy 不变，把它竖直抬高 height（米）；只调整 j2/j3/j4。
     数值求解本地 FK（带阻尼高斯-牛顿），失败返回 None。"""
-    if height <= 1e-5:
+    if abs(height) <= 1e-5:
         return [float(v) for v in servo5[:5]]
     p0 = fk_tip(servo5)
     goal = (p0[0], p0[1], p0[2] + height)

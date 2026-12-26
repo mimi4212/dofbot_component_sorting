@@ -122,7 +122,7 @@ def lift_tip(servo5, height):
     """保持夹爪尖端 xy 不变，把它竖直抬高 height（米）；只调整 j2/j3/j4。
     数值求解本地 FK（带阻尼高斯-牛顿），失败返回 None。
     用途：步进悬停避免戳纸、抓取前先悬停再下降等。"""
-    if height <= 1e-5:
+    if abs(height) <= 1e-5:
         return [float(v) for v in servo5[:5]]
     p0 = fk_tip(servo5)
     goal = (p0[0], p0[1], p0[2] + height)
@@ -219,24 +219,37 @@ def load_calibration():
 
 
 def fit_homography(points):
-    """由标定点（像素 u,v ↔ 世界 x,y）拟合单应矩阵，返回 {'H', 'rmse_mm', 'max_err_mm', 'n'}"""
-    import numpy as np
-    import cv2
+    """由标定点（像素 u,v ↔ 世界 x,y）拟合仿射模型，返回 {'H', 'rmse_mm', 'max_err_mm', 'n'}
 
-    if len(points) < 4:
-        raise ValueError("至少需要 4 个标定点（当前 %d 个）" % len(points))
-    src = np.array([[p["u"], p["v"]] for p in points], dtype=np.float64)
+    说明：标定点常集中在较窄区域，8 参数全单应会过拟合、区域外推时坐标爆炸；
+    这里用 6 参数仿射（等价于 H 末行 [0,0,1]），外推稳定。
+    """
+    import numpy as np
+
+    if len(points) < 3:
+        raise ValueError("至少需要 3 个标定点（当前 %d 个）" % len(points))
+    A = np.array([[p["u"], p["v"], 1.0] for p in points], dtype=np.float64)
     dst = np.array([[p["tcp"][0], p["tcp"][1]] for p in points], dtype=np.float64)
-    H, _ = cv2.findHomography(src, dst, 0)
-    if H is None:
-        raise ValueError("单应矩阵求解失败（标定点可能共线，请分散摆放）")
-    pred = cv2.perspectiveTransform(src.reshape(-1, 1, 2), H).reshape(-1, 2)
+    sol, _, _, _ = np.linalg.lstsq(A, dst, rcond=None)
+    if not np.all(np.isfinite(sol)):
+        raise ValueError("标定拟合失败（标定点可能共线，请分散摆放）")
+    cx, cy = sol[0], sol[1]
+    H = np.array(
+        [
+            [cx[0], cx[1], cx[2]],
+            [cy[0], cy[1], cy[2]],
+            [0.0, 0.0, 1.0],
+        ],
+        dtype=np.float64,
+    )
+    pred = A @ sol
     err = np.linalg.norm(pred - dst, axis=1) * 1000.0
     result = {
         "H": H.tolist(),
         "rmse_mm": float(np.sqrt(np.mean(err ** 2))),
         "max_err_mm": float(np.max(err)),
         "n": int(len(points)),
+        "model": "affine",
         "ts": time.time(),
     }
     return result
