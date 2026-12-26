@@ -452,7 +452,8 @@ def grab_component(arm, init_joints, target_joints, place_joints, gripper_open_a
         held = True
         if cfg.get("auto_retry"):
             slipped = (g_lift is not None and g_close is not None and g_lift - g_close >= 5)
-            empty = (cfg.get("empty_check") and g_lift is not None and g_lift >= gripper_close_angle - 3)
+            # 空夹判定：抬起后读回 ≥ 指令−2°（cmd155 时空夹读回 153~154；夹住圆柱类读回 149~152，避免误判）
+            empty = (cfg.get("empty_check") and g_lift is not None and g_lift >= gripper_close_angle - 2)
             if slipped:
                 held = False
                 print("   ⚠️ 抬起后夹爪明显变松（滑脱/掉落）：跳过放置，内移目标后重试")
