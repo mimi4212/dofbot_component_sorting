@@ -271,6 +271,7 @@ function updateControlDisabled(s) {
   $('btn-estop').disabled = s.estop;
   $('btn-estop-clear').classList.toggle('hidden', !s.estop);
   document.body.classList.toggle('estop-on', !!s.estop);
+  document.querySelectorAll('.step-btn').forEach((b) => { b.disabled = locked; });
 }
 
 function onState(s) {
@@ -390,12 +391,34 @@ function initButtons() {
     } catch (e) { log('⚠️ 回初始位失败: ' + e.message, 'err'); }
   });
 
+  document.querySelectorAll('.step-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const dx = Number(btn.dataset.dx) / 1000;
+      const dy = Number(btn.dataset.dy) / 1000;
+      doStep(dx, dy);
+    });
+  });
+
   $('btn-estop').addEventListener('click', async () => {
     try { await postJSON('/api/estop', {}); log('⛔ 已急停', 'err'); } catch (e) { log('急停失败: ' + e.message, 'err'); }
   });
   $('btn-estop-clear').addEventListener('click', async () => {
     try { await postJSON('/api/estop/clear', {}); log('已解除急停'); } catch (e) { log('解除失败: ' + e.message, 'err'); }
   });
+}
+
+async function doStep(dx, dy) {
+  try {
+    const r = await postJSON('/api/step', { dx, dy });
+    if (!r.ok) {
+      log('⚠️ 步进失败: ' + (r.error || ''), 'warn');
+      return;
+    }
+    log(`步进 → 目标 (${r.target[0].toFixed(4)}, ${r.target[1].toFixed(4)}) 关节 [${r.joints.join(', ')}]` +
+      (r.clipped ? ' ⚠️ 关节超限已截断' : ''), r.clipped ? 'warn' : '');
+  } catch (e) {
+    log('⚠️ 步进请求失败: ' + e.message, 'err');
+  }
 }
 
 async function doIk(execute) {

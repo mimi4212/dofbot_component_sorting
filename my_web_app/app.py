@@ -320,6 +320,44 @@ def api_ik():
     return jsonify(result)
 
 
+@app.route("/api/step", methods=["POST"])
+def api_step():
+    """以当前 TCP 为基准做笛卡尔步进（±X/±Y），用于手动对准标定点"""
+    data = _json_body()
+    try:
+        dx = float(data.get("dx", 0.0))
+        dy = float(data.get("dy", 0.0))
+        time_ms = int(data.get("time_ms", 800))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "步进参数无效"})
+    with arm.lock:
+        tcp = list(arm.tcp)
+        grip = arm.joints[5]
+    tx, ty = tcp[0] + dx, tcp[1] + dy
+    try:
+        joints5 = kin.ik(tx, ty, 0.15)
+    except Exception as e:  # noqa: BLE001
+        return jsonify({"ok": False, "error": str(e)})
+    clamped, clipped = [], False
+    for j, (lo, hi) in zip(joints5, robot.JOINT_LIMITS):
+        cj = max(lo, min(hi, j))
+        if abs(cj - j) > 0.05:
+            clipped = True
+        clamped.append(round(cj, 1))
+    ok, msg = arm.move_to(
+        clamped + [grip], time_ms, "步进 X%+.0fmm Y%+.0fmm" % (dx * 1000, dy * 1000)
+    )
+    return jsonify(
+        {
+            "ok": ok,
+            "error": msg,
+            "target": [round(tx, 4), round(ty, 4)],
+            "joints": clamped,
+            "clipped": clipped,
+        }
+    )
+
+
 @app.route("/api/estop", methods=["POST"])
 def api_estop():
     arm.estop_on()
