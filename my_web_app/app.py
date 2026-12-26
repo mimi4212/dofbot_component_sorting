@@ -328,6 +328,7 @@ def api_step():
         dx = float(data.get("dx", 0.0))
         dy = float(data.get("dy", 0.0))
         time_ms = int(data.get("time_ms", 800))
+        hover = max(0.0, min(0.08, float(data.get("hover_mm", 0.0)) / 1000.0))
     except (TypeError, ValueError):
         return jsonify({"ok": False, "error": "步进参数无效"})
     with arm.lock:
@@ -338,6 +339,13 @@ def api_step():
         joints5 = kin.ik(tx, ty, 0.15)
     except Exception as e:  # noqa: BLE001
         return jsonify({"ok": False, "error": str(e)})
+    notice = ""
+    if hover > 0:
+        lifted = robot.lift_tip(joints5, hover)
+        if lifted is not None:
+            joints5 = lifted
+        else:
+            notice = "悬停高度求解失败，已按台面高度执行"
     clamped, clipped = [], False
     for j, (lo, hi) in zip(joints5, robot.JOINT_LIMITS):
         cj = max(lo, min(hi, j))
@@ -345,7 +353,9 @@ def api_step():
             clipped = True
         clamped.append(round(cj, 1))
     ok, msg = arm.move_to(
-        clamped + [grip], time_ms, "步进 X%+.0fmm Y%+.0fmm" % (dx * 1000, dy * 1000)
+        clamped + [grip],
+        time_ms,
+        "步进 X%+.0fmm Y%+.0fmm 悬停%.0fmm" % (dx * 1000, dy * 1000, hover * 1000),
     )
     return jsonify(
         {
@@ -354,6 +364,7 @@ def api_step():
             "target": [round(tx, 4), round(ty, 4)],
             "joints": clamped,
             "clipped": clipped,
+            "notice": notice,
         }
     )
 

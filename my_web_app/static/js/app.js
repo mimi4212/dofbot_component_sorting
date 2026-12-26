@@ -408,14 +408,16 @@ function initButtons() {
 }
 
 async function doStep(dx, dy) {
+  const hoverEl = $('hover-mm');
+  const hover_mm = Math.max(0, Math.min(60, parseFloat(hoverEl ? hoverEl.value : 0) || 0));
   try {
-    const r = await postJSON('/api/step', { dx, dy });
+    const r = await postJSON('/api/step', { dx, dy, hover_mm });
     if (!r.ok) {
       log('⚠️ 步进失败: ' + (r.error || ''), 'warn');
       return;
     }
-    log(`步进 → 目标 (${r.target[0].toFixed(4)}, ${r.target[1].toFixed(4)}) 关节 [${r.joints.join(', ')}]` +
-      (r.clipped ? ' ⚠️ 关节超限已截断' : ''), r.clipped ? 'warn' : '');
+    log(`步进 → 目标 (${r.target[0].toFixed(4)}, ${r.target[1].toFixed(4)}) 悬停${hover_mm}mm 关节 [${r.joints.join(', ')}]` +
+      (r.clipped ? ' ⚠️ 关节超限已截断' : '') + (r.notice ? ' · ' + r.notice : ''), r.clipped || r.notice ? 'warn' : '');
   } catch (e) {
     log('⚠️ 步进请求失败: ' + e.message, 'err');
   }

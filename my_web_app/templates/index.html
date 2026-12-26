@@ -103,7 +103,13 @@
           <button class="step-btn" data-dx="0" data-dy="5">Y+5</button>
           <button class="step-btn" data-dx="0" data-dy="20">Y+20</button>
         </div>
-        <div class="row hint-row">步进会把夹爪尖端送到目标点台面（z≈0）；标定时在标记物处小步微调对准</div>
+        <div class="hover-row">
+          <span>步进悬停高度</span>
+          <input id="hover-mm" type="number" min="0" max="60" step="5" value="10">
+          <span>mm</span>
+          <span class="sub">0 = 触碰台面，>0 = 悬停在目标上方（避免压纸）</span>
+        </div>
+        <div class="row hint-row">悬停对齐时请从正上方往下看夹爪尖端投影；标定时在标记物处小步微调</div>
       </div>
 
       <div class="card log-card">

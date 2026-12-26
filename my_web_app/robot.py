@@ -98,6 +98,72 @@ def fk_tip(servo_joints5):
     )
 
 
+def _solve3(a, b):
+    """3x3 线性方程组高斯消元"""
+    m = [list(a[i]) + [b[i]] for i in range(3)]
+    for i in range(3):
+        p = max(range(i, 3), key=lambda r: abs(m[r][i]))
+        m[i], m[p] = m[p], m[i]
+        if abs(m[i][i]) < 1e-12:
+            raise ValueError("singular")
+        d = m[i][i]
+        for j in range(i, 4):
+            m[i][j] /= d
+        for r in range(3):
+            if r == i:
+                continue
+            f = m[r][i]
+            for j in range(i, 4):
+                m[r][j] -= f * m[i][j]
+    return [m[i][3] for i in range(3)]
+
+
+def lift_tip(servo5, height):
+    """保持夹爪尖端 xy 不变，把它竖直抬高 height（米）；只调整 j2/j3/j4。
+    数值求解本地 FK（带阻尼高斯-牛顿），失败返回 None。
+    用途：步进悬停避免戳纸、抓取前先悬停再下降等。"""
+    if height <= 1e-5:
+        return [float(v) for v in servo5[:5]]
+    p0 = fk_tip(servo5)
+    goal = (p0[0], p0[1], p0[2] + height)
+    j = [float(v) for v in servo5[:5]]
+    for _ in range(15):
+        p = fk_tip(j)
+        err = (goal[0] - p[0], goal[1] - p[1], goal[2] - p[2])
+        if math.sqrt(sum(e * e for e in err)) < 1e-4:
+            break
+        eps = 0.1
+        jac = [[0.0] * 3 for _ in range(3)]
+        for col, idx in enumerate((1, 2, 3)):
+            jj = list(j)
+            jj[idx] += eps
+            p1 = fk_tip(jj)
+            for r in range(3):
+                jac[r][col] = (p1[r] - p[r]) / eps
+        lam = 1e-5
+        jtj = [
+            [
+                sum(jac[r][a] * jac[r][b] for r in range(3)) + (lam if a == b else 0.0)
+                for b in range(3)
+            ]
+            for a in range(3)
+        ]
+        jte = [sum(jac[r][a] * err[r] for r in range(3)) for a in range(3)]
+        try:
+            d = _solve3(jtj, jte)
+        except ValueError:
+            return None
+        j[1] += d[0]
+        j[2] += d[1]
+        j[3] += d[2]
+        if any(j[k] < 0 or j[k] > 180 for k in (1, 2, 3)):
+            return None
+    p = fk_tip(j)
+    if math.sqrt(sum((p[r] - goal[r]) ** 2 for r in range(3))) > 0.002:
+        return None
+    return j + [float(servo5[4])]
+
+
 # ---------------------------------------------------------------- 标定文件读写
 def read_xyt(path=None):
     """解析 XYT_config.txt（joint1=.. 格式），返回 ([6 个舵机角], thresh)"""

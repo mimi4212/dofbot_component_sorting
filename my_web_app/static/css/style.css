@@ -356,6 +356,27 @@ input[type="range"]::-moz-range-thumb {
   font-size: 11.5px;
   min-width: 46px;
 }
+.hover-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  color: #9fb6d9;
+  font-size: 12px;
+}
+.hover-row input {
+  width: 54px;
+  background: #0b1526;
+  border: 1px solid #24395c;
+  color: #d9e7ff;
+  border-radius: 6px;
+  padding: 4px 6px;
+  font-family: Consolas, monospace;
+  outline: none;
+}
+.hover-row input:focus { border-color: #4f8cff; }
+.hover-row .sub { color: #5f7395; font-size: 11px; }
 
 .note {
   margin-top: 8px;
