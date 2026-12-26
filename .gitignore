@@ -4,3 +4,6 @@
 # 从板子拉下来的临时测试图片
 /round_*_analyze.jpg
 /test_camera_*.jpg
+
+# 从板子拷下来的参考文件（URDF、srv 等，仅开发参考）
+/dofbot_ref/
