@@ -170,21 +170,21 @@ GRIPPER_CONFIG = {
         "min_open": 125,
         "max_open": 147
     },
-    # 开关1
+    # 开关1（笔记本小开关：加力夹紧，原 147 偏松，抓起来会掉）
     "switch1": {
         "base_angle": 30,
         "pixel_coeff": 0.22,
-        "close_angle": 147,
+        "close_angle": 155,
         "min_open": 120,
-        "max_open": 147
+        "max_open": 155
     },
-    # 开关2
+    # 开关2（原 126 空隙过大根本夹不住，改为 155 加力夹紧）
     "switch2": {
         "base_angle": 30,
         "pixel_coeff": 0.18,
-        "close_angle": 126,
+        "close_angle": 155,
         "min_open": 120,
-        "max_open": 126
+        "max_open": 155
 },
     # 未知元件
     "default": {
@@ -202,7 +202,7 @@ GRIPPER_FULL_OPEN = 30
 MOVE_SPEED=2500
 # 下降/夹爪/抬起 速度（毫秒，越小越快）
 DESCEND_SPEED=1200
-GRIPPER_SPEED=800
+GRIPPER_SPEED=1200
 LIFT_SPEED=1000
 # 初始位->目标位的关节插值比例，取 80% 处作为悬空过渡位（尖端约在台面上方 3.5cm）
 APPROACH_BLEND=0.8
@@ -276,6 +276,28 @@ def capture_and_analyze(cap, identifier, save_path=None):
 def _blend_joints5(a, b, s):
     """5 个关节从 a 线性插值到 b 的 s 处"""
     return [int(round(float(a[i]) + (float(b[i]) - float(a[i])) * s)) for i in range(5)]
+
+
+def _read_gripper(arm):
+    """读 6 号夹爪舵机实际角度（度）；失败返回 None"""
+    try:
+        v = arm.Arm_serial_servo_read(6)
+    except Exception:
+        return None
+    return None if v is None else float(v)
+
+
+def _report_grip(arm, close_angle, stage):
+    """打印夹爪实际角度，判断是否夹到东西（被元件挡住则实际角 < 指令角）"""
+    g = _read_gripper(arm)
+    if g is None:
+        print(f"      （{stage}）夹爪舵机读回失败")
+        return None
+    if g >= close_angle - 3:
+        print(f"      （{stage}）夹爪读回 {g:.0f}°（指令 {close_angle}°）⚠️ 闭合到底，疑似未夹到")
+    else:
+        print(f"      （{stage}）夹爪读回 {g:.0f}°（指令 {close_angle}°）✅ 被挡住，已夹到")
+    return g
 
 
 def _read_servos5(arm):
@@ -353,13 +375,15 @@ def grab_component(arm, init_joints, target_joints, place_joints, gripper_open_a
         move_to_joints_accurate(arm, base5, GRIPPER_FULL_OPEN, DESCEND_SPEED, "下降抓取位")
         print(f"   3/7 闭合夹爪抓取（角度：{gripper_close_angle}°）...")
         arm.Arm_serial_servo_write(6, gripper_close_angle, GRIPPER_SPEED)
-        sleep(GRIPPER_SPEED / 1000.0 + 0.2)
+        sleep(GRIPPER_SPEED / 1000.0 + 0.3)
+        _report_grip(arm, gripper_close_angle, "闭合后")
         print("   4/7 抬起并回到初始位...")
         arm.Arm_serial_servo_write6_array(wp + [gripper_close_angle], LIFT_SPEED)
         sleep(LIFT_SPEED / 1000.0 + 0.2)
         arm.Arm_serial_servo_write6_array(
             [int(round(v)) for v in home5] + [gripper_close_angle], MOVE_SPEED)
         sleep(MOVE_SPEED / 1000.0 + 0.2)
+        _report_grip(arm, gripper_close_angle, "抬起后")
         print("   5/7 移动到放置位置...")
         move_to_joints_accurate(arm, [place_joints[0], place_joints[1], place_joints[2],
                                       place_joints[3], place_joints[4]],
