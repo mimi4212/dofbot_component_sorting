@@ -149,15 +149,16 @@ GRIPPER_CONFIG = {
         "grasp_drop_mm": 2,
         "auto_retry": True       # 仅按“抬起后变松(滑脱)”判失败；空夹时读回与夹住相近无法区分，不误判
     },
-    # 电容（黑色立式电解电容 Ø≈21mm 高≈47mm：全开 30° 下降闭合时指头前扫会把圆柱推走，
-    #       实测夹空/推倒；改为像开关一样预张 105° 再下降、抬高 12mm，闭合 155° 加力）
+    # 电容（黑色立式电解电容 Ø≈21mm 高≈47mm，圆柱易滚动：全开 30° 闭合前扫会推走；
+    #       预张 105° 在中心位置可稳定夹起，但远角标定偏差几毫米时开口余量不足会把圆柱推滚走，
+    #       故预张再放大到 98° 留对位余量；抬高 12mm、闭合 155° 加力）
     "capacitor": {
         "base_angle": 30,
         "pixel_coeff": 0.32,
         "close_angle": 155,
         "min_open": 135,
         "max_open": 155,
-        "pregrasp_open": 105,
+        "pregrasp_open": 98,
         "grasp_drop_mm": -12,
         "auto_retry": True,
         "empty_check": True
