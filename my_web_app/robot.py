@@ -33,7 +33,7 @@ CALIB_PATH = os.path.join(CONFIG_DIR, "calibration.json")
 
 # 舵机角度范围（度）
 JOINT_LIMITS = [(0, 180)] * 5
-GRIPPER_LIMITS = (30, 150)   # 30 = 全开，150 = 全闭
+GRIPPER_LIMITS = (30, 155)   # 30 = 全开，150 ≈ 全闭；自动抓取按元件类别最高 155（与 main.py 实测参数一致）
 DEFAULT_JOINTS = [92, 130, 0, 0, 90, 30]
 
 # 夹爪长度（米），与 dofbot_server.cpp 中 tool_param 一致
@@ -367,6 +367,18 @@ class ArmService:
         if any(v is None for v in vals):
             return None
         return [float(v) for v in vals]
+
+    def read_gripper(self):
+        """读取 6 号夹爪舵机实际角度（度）。忙/未就绪/急停/读取失败返回 None"""
+        with self.lock:
+            if (self.arm is None or self.moving or self.estop
+                    or self._jobs or self._pending_jog is not None):
+                return None
+            try:
+                v = self.arm.Arm_serial_servo_read(6)
+            except Exception:  # noqa: BLE001
+                return None
+        return None if v is None else float(v)
 
     def jog(self, servo_id, angle, time_ms=JOG_TIME_MS):
         """点动单个舵机（拖动滑条用）。返回 (ok, msg)"""

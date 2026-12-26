@@ -49,6 +49,7 @@
           <img id="camera" src="/api/video_feed" alt="camera">
           <div id="cam-fallback">等待摄像头画面…</div>
           <div id="cam-marker" class="hidden"></div>
+          <div id="cam-detections"></div>
         </div>
         <div class="row small">
           <span id="pixel-label">像素: 未选择</span>
@@ -65,10 +66,14 @@
       <div class="card grasp-card">
         <div class="card-head">
           <span>一键抓取</span>
-          <span class="sub">目标 1–6 · 复用已标定点位</span>
+          <span class="sub">识别当前摆放 · 选择目标抓取</span>
+        </div>
+        <div class="row">
+          <button id="btn-grasp-detect" class="ghost">刷新识别</button>
+          <span id="grasp-detect-info" class="sub">尚未识别</span>
         </div>
         <div id="grasp-targets" class="target-grid">
-          <span class="target-empty">正在加载目标…</span>
+          <span class="target-empty">点击「刷新识别」检测当前元件</span>
         </div>
         <div class="row small">
           <span id="grasp-target-info">未选择目标</span>
@@ -82,7 +87,7 @@
           <span id="grasp-step">当前步骤：空闲</span>
           <div class="progress"><div id="grasp-bar"></div></div>
         </div>
-        <div class="row hint-row">流程：复位 → 目标上方 → 下降 → 闭合夹爪 → 上升 → 放置位 → 松开；目标 1–6 依次对应六类放料位</div>
+        <div class="row hint-row">根据画面中元件实际摆放识别编号 1–6；流程：复位 → 目标上方 → 下降 → 闭合夹爪 → 上升 → 放置位 → 松开</div>
       </div>
 
       <div class="card">
@@ -96,7 +101,7 @@
           <input type="range" id="grip-slider" min="30" max="150" step="1" value="30">
           <span class="jval" id="grip-val">30°</span>
         </div>
-        <div class="row hint-row">夹爪 30° = 全开，150° = 全闭</div>
+        <div class="row hint-row">夹爪 30° = 全开，150° ≈ 全闭（自动抓取按元件类别最高 155° 加力夹紧）</div>
       </div>
 
       <div class="card">

@@ -261,6 +261,34 @@ button.primary:hover:not(:disabled) { background: #3a72ee; }
 #cam-marker::before { left: 50%; top: -8px; width: 2px; height: 30px; margin-left: -1px; }
 #cam-marker::after  { top: 50%; left: -8px; height: 2px; width: 30px; margin-top: -1px; }
 
+#cam-detections { position: absolute; inset: 0; pointer-events: none; }
+.det-box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid rgba(107, 164, 255, 0.9);
+  border-radius: 4px;
+  background: rgba(43, 98, 217, 0.08);
+}
+.det-box.selected {
+  border-color: #ffd166;
+  background: rgba(255, 209, 102, 0.1);
+  box-shadow: 0 0 10px rgba(255, 209, 102, 0.55);
+}
+.det-tag {
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  padding: 2px 5px;
+  border-radius: 3px;
+  background: rgba(16, 40, 82, 0.92);
+  color: #eaf2ff;
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.det-box.selected .det-tag { background: #a8780f; color: #fff; }
+
 /* ---------------- 关节滑条 ---------------- */
 .jrow {
   display: flex;
@@ -408,7 +436,7 @@ input[type="range"]::-moz-range-thumb {
   cursor: pointer;
   line-height: 1.2;
 }
-.target-btn .tid { font-size: 14px; font-weight: 700; }
+.target-btn .tid { font-size: 13px; font-weight: 700; white-space: nowrap; }
 .target-btn .tsub {
   font-family: Consolas, monospace;
   font-size: 10px;

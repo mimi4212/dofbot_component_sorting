@@ -8,7 +8,7 @@
 
 页面功能：3D 数字孪生（URDF + STL 网格）、关节滑条实时点动、夹爪开合、
 笛卡尔目标 IK 预览/执行、回初始位、急停、实时视频、标定点采集与单应拟合、
-一键自动抓取（目标 1–6 复用标定点位，支持实时步骤显示与停止中断）。
+一键自动抓取（识别当前摆放的 6 类元件并按世界坐标抓取，支持实时步骤显示与停止中断）。
 """
 
 import os
@@ -38,6 +38,7 @@ from robot import (
     fit_homography,
 )
 from grasp_flow import AutoGraspManager
+from vision import ComponentDetector
 
 app = Flask(__name__)
 app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
@@ -45,7 +46,8 @@ app.config["JSON_AS_ASCII"] = False
 
 arm = ArmService()
 kin = Kinematics()
-auto_grasp = AutoGraspManager(arm, kin, load_teach_points)
+auto_grasp = AutoGraspManager(arm, kin)
+detector = ComponentDetector()
 
 MOVEIT_DIRS = [
     os.path.join(robot.ROS2_ROOT, "ros2_ws", "src", "dofbot_moveit"),
@@ -389,12 +391,34 @@ def api_estop_clear():
 # ---------------------------------------------------------------- 一键自动抓取
 @app.route("/api/grasp/targets")
 def api_grasp_targets():
-    """目标 1~6：直接复用现有标定系统的 teach_points 前 6 条点位数据"""
+    """返回最近一次识别得到的待抓取元件（编号 1~6）"""
     targets = [
         {k: v for k, v in t.items() if not k.startswith("_")}
         for t in auto_grasp.targets()
     ]
     return jsonify({"ok": True, "count": len(targets), "targets": targets})
+
+
+@app.route("/api/grasp/detect", methods=["POST"])
+def api_grasp_detect():
+    """对当前摄像头画面做一次元件识别（复用 ComponentIdentify + 单应标定），刷新目标 1~6"""
+    if auto_grasp.is_active():
+        return jsonify({"ok": False, "error": "抓取进行中，暂不能刷新识别"})
+    with cam.lock:
+        jpg = cam.jpg
+    if not cam.ok or not jpg:
+        msg = "摄像头未就绪：" + (cam.error or "暂无画面")
+        auto_grasp.set_detections([], time.time(), msg)
+        return jsonify({"ok": False, "error": msg})
+    try:
+        targets = detector.detect_jpeg(jpg)
+    except Exception as e:  # noqa: BLE001
+        msg = "元件识别失败：%s" % e
+        auto_grasp.set_detections([], time.time(), msg)
+        return jsonify({"ok": False, "error": msg})
+    ts = time.time()
+    auto_grasp.set_detections(targets, ts, "")
+    return jsonify({"ok": True, "count": len(targets), "targets": targets, "ts": round(ts, 2)})
 
 
 @app.route("/api/grasp/start", methods=["POST"])

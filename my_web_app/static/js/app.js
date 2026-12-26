@@ -14,12 +14,15 @@ let dispGrip = 30;
 let pickedPixel = null;                 // {u, v} 画面上选中的像素点
 const lastDragAt = [0, 0, 0, 0, 0, 0];  // 各滑块最近一次拖动时间（避免状态刷新回弹）
 
-// 一键抓取（目标 1–6 复用现有标定系统 teach_points 前 6 条点位）
+// 一键抓取（识别当前摆放的元件，编号 1–6）
 let graspTargets = [];
 let selectedTarget = null;
 let graspRunId = null;
 let lastGraspSeq = 0;
 let graspSeenOnce = false;
+let lastGraspResult = null;
+let graspDetecting = false;
+let graspDetectMsg = '尚未识别，点击「刷新识别」';
 
 // ------------------------------------------------------------ 日志
 function log(msg, cls = '') {
@@ -282,10 +285,11 @@ function updateControlDisabled(s) {
   document.querySelectorAll('.step-btn').forEach((b) => { b.disabled = locked; });
 
   // 一键抓取控件：未选目标也允许点击「开始抓取」，由点击处理给出提示
-  $('btn-grasp-start').disabled = graspActive;
+  $('btn-grasp-start').disabled = graspActive || graspDetecting;
   $('btn-grasp-stop').disabled = !graspActive;
+  $('btn-grasp-detect').disabled = graspActive || graspDetecting;
   document.querySelectorAll('.target-btn').forEach((b) => {
-    b.disabled = graspActive || b.dataset.available !== '1';
+    b.disabled = graspActive || graspDetecting;
   });
 }
 
@@ -331,82 +335,125 @@ function onState(s) {
 }
 
 // ------------------------------------------------------------ 一键抓取
-async function loadGraspTargets() {
-  const box = $('grasp-targets');
+async function detectGraspTargets(showLog = true) {
+  if (graspDetecting) return;
+  if (state && state.grasp && state.grasp.active) {
+    if (showLog) log('⚠️ 抓取进行中，暂不能刷新识别', 'warn');
+    return;
+  }
+  graspDetecting = true;
+  graspDetectMsg = '识别中…';
+  renderGraspTargets();
+  if (state) updateControlDisabled(state);
   try {
-    const res = await fetch('/api/grasp/targets');
+    const res = await fetch('/api/grasp/detect', { method: 'POST' });
     const data = await res.json();
-    if (!data.ok) throw new Error(data.error || '加载失败');
+    if (!data.ok) throw new Error(data.error || '识别失败');
     graspTargets = data.targets || [];
-    if (selectedTarget && !graspTargets.some((t) => t.id === selectedTarget && t.available)) {
-      selectedTarget = null;
+    selectedTarget = null;
+    const timeStr = new Date().toTimeString().slice(0, 8);
+    graspDetectMsg = graspTargets.length
+      ? `识别到 ${graspTargets.length} 个元件（${timeStr}）`
+      : `未识别到元件（${timeStr}）`;
+    if (showLog) {
+      if (graspTargets.length) {
+        log(`🔍 识别到 ${graspTargets.length} 个元件：` + graspTargets.map((t) => `#${t.id} ${t.class_label}`).join('、'));
+      } else {
+        log('🔍 画面中未识别到元件，请调整摆放后点击「刷新识别」', 'warn');
+      }
     }
+  } catch (e) {
+    graspTargets = [];
+    selectedTarget = null;
+    graspDetectMsg = '识别失败：' + e.message;
+    log(`⚠️ 元件识别失败：${e.message}`, 'warn');
+  } finally {
+    graspDetecting = false;
     renderGraspTargets();
     updateGraspTargetInfo();
-  } catch (e) {
-    box.innerHTML = `<span class="target-empty">目标加载失败：${escapeHtml(e.message)}</span>`;
+    if (state) updateControlDisabled(state);
   }
 }
 
 function renderGraspTargets() {
   const box = $('grasp-targets');
+  $('grasp-detect-info').textContent = graspDetectMsg;
+  if (graspDetecting) {
+    box.innerHTML = '<span class="target-empty">正在识别当前画面，请稍候…</span>';
+    renderCameraDetections();
+    return;
+  }
   if (!graspTargets.length) {
-    box.innerHTML = '<span class="target-empty">暂无标定目标，请先在标定面板采点</span>';
+    box.innerHTML = '<span class="target-empty">未识别到元件，请摆放好元件后点击「刷新识别」</span>';
+    renderCameraDetections();
     return;
   }
   const active = !!(state && state.grasp && state.grasp.active);
   box.innerHTML = '';
   graspTargets.forEach((t) => {
     const btn = document.createElement('button');
-    btn.className = 'target-btn'
-      + (t.available ? '' : ' unavailable')
-      + (selectedTarget === t.id ? ' selected' : '');
+    btn.className = 'target-btn' + (selectedTarget === t.id ? ' selected' : '');
     btn.dataset.id = t.id;
-    btn.dataset.available = t.available ? '1' : '0';
-    btn.disabled = !t.available || active;
-    btn.title = t.available
-      ? `标定点 #${t.point_index} → ${t.place_label}`
-      : '尚未标定';
-    const sub = (t.available && t.tcp)
-      ? `(${t.tcp[0].toFixed(3)}, ${t.tcp[1].toFixed(3)})`
-      : '未标定';
-    btn.innerHTML = `<span class="tid">目标 ${t.id}</span><span class="tsub">${escapeHtml(sub)}</span>`;
+    btn.disabled = active || graspDetecting;
+    btn.title = `目标 #${t.id} ${t.class_label}：世界坐标 (${t.x.toFixed(4)}, ${t.y.toFixed(4)}) → ${t.place_label}`;
+    btn.innerHTML = `<span class="tid">${t.id}. ${escapeHtml(t.class_label)}</span>`
+      + `<span class="tsub">(${t.x.toFixed(3)}, ${t.y.toFixed(3)})</span>`;
     btn.addEventListener('click', () => selectGraspTarget(t.id));
     box.appendChild(btn);
+  });
+  renderCameraDetections();
+}
+
+function renderCameraDetections() {
+  const layer = $('cam-detections');
+  if (!layer) return;
+  layer.innerHTML = '';
+  if (graspDetecting) return;
+  graspTargets.forEach((t) => {
+    const bb = t.bbox || [t.cx - t.w_px / 2, t.cy - t.h_px / 2, t.cx + t.w_px / 2, t.cy + t.h_px / 2];
+    const box = document.createElement('div');
+    box.className = 'det-box' + (selectedTarget === t.id ? ' selected' : '');
+    box.style.left = Math.max(0, Math.min(100, bb[0] / 640 * 100)) + '%';
+    box.style.top = Math.max(0, Math.min(100, bb[1] / 480 * 100)) + '%';
+    box.style.width = Math.max(1, Math.min(100, (bb[2] - bb[0]) / 640 * 100)) + '%';
+    box.style.height = Math.max(1, Math.min(100, (bb[3] - bb[1]) / 480 * 100)) + '%';
+    box.innerHTML = `<span class="det-tag">${t.id} ${escapeHtml(t.class_label)}</span>`;
+    layer.appendChild(box);
   });
 }
 
 function selectGraspTarget(id) {
-  if (state && state.grasp && state.grasp.active) return;
+  if ((state && state.grasp && state.grasp.active) || graspDetecting) return;
   const t = graspTargets.find((x) => x.id === id);
-  if (!t || !t.available) {
-    log(`⚠️ 目标 ${id} 尚未标定，无法选择`, 'warn');
-    return;
-  }
+  if (!t) return;
   selectedTarget = id;
   renderGraspTargets();
   updateGraspTargetInfo();
-  log(`已选择 ${t.label}：标定点 #${t.point_index}，TCP(${t.tcp[0].toFixed(4)}, ${t.tcp[1].toFixed(4)}, ${t.tcp[2].toFixed(4)}) → ${t.place_label}`);
+  log(`已选择 目标 #${t.id}（${t.class_label}）：世界坐标 (${t.x.toFixed(4)}, ${t.y.toFixed(4)}) → ${t.place_label}`);
 }
 
 function updateGraspTargetInfo() {
   const t = graspTargets.find((x) => x.id === selectedTarget);
   $('grasp-target-info').textContent = t
-    ? `${t.label} · 标定点 #${t.point_index} → ${t.place_label}`
+    ? `${t.label} · ${t.class_label} · (${t.x.toFixed(4)}, ${t.y.toFixed(4)}) → ${t.place_label}`
     : '未选择目标';
 }
 
 function onGraspState(g) {
   const active = !!g.active;
+  let prevResult = lastGraspResult;
   // 首次连接只显示当前状态，不回放历史日志；新任务（run_id 变化）从 seq=0 开始接收
   if (!graspSeenOnce) {
     graspSeenOnce = true;
     graspRunId = g.run_id;
     lastGraspSeq = (g.events || []).reduce((m, e) => Math.max(m, e.seq || 0), 0);
+    prevResult = g.result;
   } else if (g.run_id !== graspRunId) {
     graspRunId = g.run_id;
     lastGraspSeq = 0;
+    prevResult = g.result;
   }
+  lastGraspResult = g.result;
   for (const ev of (g.events || [])) {
     if ((ev.seq || 0) > lastGraspSeq) {
       lastGraspSeq = ev.seq;
@@ -430,6 +477,14 @@ function onGraspState(g) {
   } else {
     $('grasp-step').textContent = '当前步骤：空闲';
     $('grasp-bar').style.width = '0%';
+  }
+  // 一次抓取成功后自动重新识别画面中剩余的元件（等待机械臂停稳）
+  if (!active && g.result === 'success' && prevResult === 'running') {
+    setTimeout(() => {
+      if (!graspDetecting && !(state && state.grasp && state.grasp.active)) {
+        detectGraspTargets(true);
+      }
+    }, 600);
   }
 }
 
@@ -472,7 +527,6 @@ function initButtons() {
       const r = await postJSON('/api/teach_point', pickedPixel);
       if (r.ok) {
         log(`已记录标定点 #${r.count}: 像素(${pickedPixel.u}, ${pickedPixel.v}) ↔ TCP(${r.tcp.map((v) => v.toFixed(4)).join(', ')})`);
-        loadGraspTargets();
       } else {
         log('⚠️ ' + r.error, 'warn');
       }
@@ -485,6 +539,8 @@ function initButtons() {
       if (r.ok) {
         log(`✔ 标定拟合完成：${r.n} 点，RMSE=${r.rmse_mm.toFixed(2)}mm，最大误差=${r.max_err_mm.toFixed(2)}mm`);
         $('calib-info').textContent = `✔ 已标定：${r.n} 点，RMSE ≈ ${r.rmse_mm.toFixed(2)} mm，最大 ${r.max_err_mm.toFixed(2)} mm`;
+        // 标定矩阵已更新，重新识别一次让元件世界坐标立即使用新标定
+        if (!(state && state.grasp && state.grasp.active)) detectGraspTargets(true);
       } else {
         log('❌ 标定拟合失败: ' + r.error, 'err');
       }
@@ -498,18 +554,23 @@ function initButtons() {
       $('cam-marker').classList.add('hidden');
       $('pixel-label').textContent = '像素: 未选择';
       log('已清空标定点');
-      loadGraspTargets();
     } catch (e) { log('⚠️ 清空失败: ' + e.message, 'err'); }
   });
 
+  $('btn-grasp-detect').addEventListener('click', () => detectGraspTargets(true));
+
   $('btn-grasp-start').addEventListener('click', async () => {
+    if (graspDetecting) {
+      log('⚠️ 正在识别当前画面，请稍候再点击开始抓取', 'warn');
+      return;
+    }
     if (state && state.grasp && state.grasp.active) {
       log('⚠️ 已有抓取任务正在执行，请先停止或等待完成', 'warn');
       return;
     }
-    if (!selectedTarget) {
+    if (!selectedTarget || !graspTargets.some((t) => t.id === selectedTarget)) {
       log('⚠️ 请先选择目标（1–6）再点击开始抓取', 'warn');
-      $('grasp-step').textContent = '请先选择目标 1–6';
+      $('grasp-step').textContent = '请先选择要抓取的元件目标（1–6）';
       return;
     }
     try {
@@ -631,7 +692,7 @@ async function main() {
   buildSliders();
   initCamera();
   initButtons();
-  loadGraspTargets();
+  setTimeout(() => detectGraspTargets(false), 400);
   window.addEventListener('resize', onResize);
   connectEvents();
   animate();
