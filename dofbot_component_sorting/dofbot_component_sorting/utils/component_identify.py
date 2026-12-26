@@ -1,3 +1,5 @@
+import os
+import json
 import cv2 as cv
 import numpy as np
 from .npu_utils import infer_image
@@ -12,9 +14,40 @@ class ComponentIdentify:
             "input_shape": [640, 640],
         }
         self.labels_dict = self._load_labels("/home/HwHiAiUser/E2ESamples/src/E2E-Sample/ros2_robot_arm/dofbot_component_sorting/model/component_names.txt")
+        # 像素 -> 世界坐标的单应矩阵（config/calibration.json，由网页控制台标定点拟合生成）
+        self.project_root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+        self.calib_path = os.path.join(self.project_root, "config", "calibration.json")
+        self._H = None
+        self._load_calibration()
         if not test_mode:
             from ais_bench.infer.interface import InferSession
             self.model = InferSession(0, "/home/HwHiAiUser/E2ESamples/src/E2E-Sample/ros2_robot_arm/dofbot_component_sorting/model/yolov5s_component.om")
+        
+    def _load_calibration(self):
+        """加载像素->世界坐标单应矩阵；没有标定文件时退回旧的线性近似公式"""
+        try:
+            with open(self.calib_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            H = np.array(data["H"], dtype=np.float64)
+            if H.shape != (3, 3):
+                raise ValueError("H 矩阵形状不是 3x3")
+            self._H = H
+            print(f"✅ 已加载相机标定：{self.calib_path}（{data.get('n', '?')} 点，RMSE {data.get('rmse_mm', 0):.2f} mm）")
+        except Exception as e:
+            self._H = None
+            print(f"⚠️ 未加载到相机标定（{e}），将退回旧线性公式，精度较差")
+
+    def pixel_to_world(self, u, v):
+        """像素坐标 (u, v) -> 台面世界坐标 (x, y)，单位米"""
+        if self._H is not None:
+            H = self._H
+            w = H[2, 0] * u + H[2, 1] * v + H[2, 2]
+            if abs(w) > 1e-9:
+                x = (H[0, 0] * u + H[0, 1] * v + H[0, 2]) / w
+                y = (H[1, 0] * u + H[1, 1] * v + H[1, 2]) / w
+                return float(x), float(y)
+        # 兜底：旧的线性近似公式（误差很大，仅保证无标定时仍能运行）
+        return (u - 320) / 4000.0, ((480 - v) / 3000.0) * 0.8 + 0.19
         
     def _load_labels(self, path):
         """加载标签"""
@@ -73,9 +106,10 @@ class ComponentIdentify:
             # 计算宽高（像素）
             w = abs(x2 - x1)
             h = abs(y2 - y1)
-            # 转换为机械臂坐标（和原来一样）
-            x = round(((cx - 320) / 4000), 5)
-            y = round(((480 - cy) / 3000) * 0.8 + 0.19, 5)
+            # 转换为机械臂坐标（单应矩阵标定，未标定时退回旧公式）
+            wx, wy = self.pixel_to_world(cx, cy)
+            x = round(wx, 5)
+            y = round(wy, 5)
             # 存入列表
             components.append((names[int(cls_id)], x, y, w, h, cx, cy))
         return drawed_res, components

@@ -83,6 +83,7 @@ try:
         ComponentIdentify,
         read_XYT
     )
+    from dofbot_component_sorting.utils.arm_kin import fk_tip
     print("✅ 成功导入所有工具")
 except Exception as e:
     print(f"❌ 导入失败：{e}")
@@ -198,6 +199,12 @@ GRIPPER_CONFIG = {
 GRIPPER_FULL_OPEN = 30
 # 机械臂动作速度
 MOVE_SPEED=2500
+# 下降/夹爪/抬起 速度（毫秒，越小越快）
+DESCEND_SPEED=1200
+GRIPPER_SPEED=800
+LIFT_SPEED=1000
+# 初始位->目标位的关节插值比例，取 80% 处作为悬空过渡位（尖端约在台面上方 3.5cm）
+APPROACH_BLEND=0.8
 # 最多分拣轮次
 MAX_ROUNDS=3
 
@@ -259,57 +266,64 @@ def capture_and_analyze(cap, identifier, save_path=None):
         print(f"   📸 已保存实时照片：{save_path}")
     return img_draw, components
 
+def _blend_joints5(a, b, s):
+    """5 个关节从 a 线性插值到 b 的 s 处"""
+    return [int(round(float(a[i]) + (float(b[i]) - float(a[i])) * s)) for i in range(5)]
+
+
 def grab_component(arm, init_joints, target_joints, place_joints, gripper_open_angle, gripper_close_angle):
     """
-    夹取
+    夹取（M2 精确版）
+    说明：IK 服务返回的 5 个关节已使夹爪尖端落在目标点台面处（z≈0，已验证），
+    因此不再对关节加固定偏移（旧版 j2-10/j3+10/j4+8 会把落点往后拉 3cm，导致抓空）。
+    轨迹：初始位 → 过渡位(初始位到目标位 80% 插值，尖端悬空约 3.5cm) → 目标位慢速下降
+          → 闭合夹爪 → 过渡位 → 初始位 → 放置位 → 张开 → 初始位
     """
-    print(f"   🚀 开始夹取：目标关节({target_joints[0]:.1f}, {target_joints[1]:.1f}, {target_joints[2]:.1f}, {target_joints[3]:.1f}, {target_joints[4]:.1f})")
+    base5 = [float(v) for v in target_joints[:5]]
+    if any(v < 0 or v > 180 for v in base5):
+        print(f"   ❌ IK 关节超出范围：{[round(v, 1) for v in base5]}，跳过")
+        return False
+    home5 = [float(v) for v in init_joints[:5]]
+    wp = _blend_joints5(home5, base5, APPROACH_BLEND)
+    tgt = [int(round(v)) for v in base5]
+    # 自检：确认 IK 关节下尖端确实落在台面附近
+    tip = fk_tip(base5)
+    print(f"   🚀 开始夹取：目标关节({base5[0]:.1f}, {base5[1]:.1f}, {base5[2]:.1f}, {base5[3]:.1f}, {base5[4]:.1f})"
+          f"  尖端自检=({tip[0]*1000:.1f}, {tip[1]*1000:.1f}, {tip[2]*1000:.1f})mm")
+    if tip[2] > 0.03:
+        print("   ⚠️ 尖端高度偏高（z > 3cm），IK 结果可能异常")
     try:
-        #移动到目标位置上
-        print("   1/6 移动到目标位置上方...")
+        print("   1/7 移动到目标上方过渡位...")
+        arm.Arm_serial_servo_write6_array(wp + [GRIPPER_FULL_OPEN], MOVE_SPEED)
+        sleep(MOVE_SPEED / 1000.0 + 0.2)
+        print("   2/7 下降到抓取位...")
+        arm.Arm_serial_servo_write6_array(tgt + [GRIPPER_FULL_OPEN], DESCEND_SPEED)
+        sleep(DESCEND_SPEED / 1000.0 + 0.2)
+        print(f"   3/7 闭合夹爪抓取（角度：{gripper_close_angle}°）...")
+        arm.Arm_serial_servo_write(6, gripper_close_angle, GRIPPER_SPEED)
+        sleep(GRIPPER_SPEED / 1000.0 + 0.2)
+        print("   4/7 抬起并回到初始位...")
+        arm.Arm_serial_servo_write6_array(wp + [gripper_close_angle], LIFT_SPEED)
+        sleep(LIFT_SPEED / 1000.0 + 0.2)
+        arm.Arm_serial_servo_write6_array(
+            [int(round(v)) for v in home5] + [gripper_close_angle], MOVE_SPEED)
+        sleep(MOVE_SPEED / 1000.0 + 0.2)
+        print("   5/7 移动到放置位置...")
         arm.Arm_serial_servo_write6_array([
-            int(target_joints[0]),
-            int(target_joints[1])-10,
-            int(target_joints[2])+10,
-            int(target_joints[3])+8,
-            int(target_joints[4]),
-            30
-        ], MOVE_SPEED)
-        sleep(2.5)
-        #抓取
-        print(f"   2/6 闭合夹爪抓取（角度：{gripper_close_angle}°）...")
-        arm.Arm_serial_servo_write(6, gripper_close_angle, MOVE_SPEED//2)
-        sleep(1.25)
-        #回到初始位置
-        print("   3/6 抬起并回到初始位置...")
-        arm.Arm_serial_servo_write6_array([
-            init_joints[0],
-            init_joints[1],
-            init_joints[2],
-            init_joints[3],
-            init_joints[4],
+            int(place_joints[0]),
+            int(place_joints[1]),
+            int(place_joints[2]),
+            int(place_joints[3]),
+            int(place_joints[4]),
             gripper_close_angle
         ], MOVE_SPEED)
-        sleep(2.5)
-        #移动到放置位置
-        print("   4/6 移动到放置位置...")
-        arm.Arm_serial_servo_write6_array([
-            place_joints[0],
-            place_joints[1],
-            place_joints[2],
-            place_joints[3],
-            place_joints[4],
-            gripper_close_angle
-        ], MOVE_SPEED)
-        sleep(2.5)
-        #放置
-        print("   5/6 张开夹爪放置...")
-        arm.Arm_serial_servo_write(6, GRIPPER_FULL_OPEN, MOVE_SPEED//2)
-        sleep(1.25)
-        #回到初始位置
-        print("   6/6 回到初始位置...")
+        sleep(MOVE_SPEED / 1000.0 + 0.2)
+        print("   6/7 张开夹爪放置...")
+        arm.Arm_serial_servo_write(6, GRIPPER_FULL_OPEN, GRIPPER_SPEED)
+        sleep(GRIPPER_SPEED / 1000.0 + 0.2)
+        print("   7/7 回到初始位置...")
         arm.Arm_serial_servo_write6_array(init_joints, MOVE_SPEED)
-        sleep(2.5)
+        sleep(MOVE_SPEED / 1000.0 + 0.2)
 
         print("   ✅ 夹取完成")
         return True
