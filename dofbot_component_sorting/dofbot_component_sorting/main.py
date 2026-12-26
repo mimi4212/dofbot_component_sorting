@@ -178,26 +178,26 @@ GRIPPER_CONFIG = {
         "pregrasp_open": 30,
         "grasp_drop_mm": 2
     },
-    # 开关1（矮小圆按钮开关：必须预张 120° 再下降，闭合才不往前扫跑；抬高 11mm 防戳台面，
-    #          -15 时夹住位置偏靠指根，-11 让元件更靠近指腹/指尖，夹得更稳）
+    # 开关1（矮小圆按钮开关：预张 110° 再下降，留出对位余量防指头压到元件；
+    #          抬高 15mm 防戳台面；闭合 155° 加力。120° 开口偏窄，位置有偏差时会推走元件）
     "switch1": {
         "base_angle": 30,
         "pixel_coeff": 0.22,
         "close_angle": 155,
         "min_open": 120,
         "max_open": 155,
-        "pregrasp_open": 120,
-        "grasp_drop_mm": -11
+        "pregrasp_open": 110,
+        "grasp_drop_mm": -15
     },
-    # 开关2（同上：预张 120° + 抬高 11mm + 闭合 155° 加力）
+    # 开关2（同上：预张 110° + 抬高 15mm + 闭合 155° 加力）
     "switch2": {
         "base_angle": 30,
         "pixel_coeff": 0.18,
         "close_angle": 155,
         "min_open": 120,
         "max_open": 155,
-        "pregrasp_open": 120,
-        "grasp_drop_mm": -11
+        "pregrasp_open": 110,
+        "grasp_drop_mm": -15
 },
     # 未知元件
     "default": {
@@ -365,11 +365,17 @@ def grab_component(arm, init_joints, target_joints, place_joints, gripper_open_a
           → 闭合夹爪 → 过渡位 → 初始位 → 放置位 → 张开 → 初始位
     每类元件的预张角/高度补偿在 GRIPPER_CONFIG 的 pregrasp_open / grasp_drop_mm 配置：
       - 电池等大件：全开 30° 下降到台面附近闭合（grasp_drop_mm 正=下压）
-      - 开关等矮小件：预张 120° 再下降、抬高 11mm，闭合时只做小行程夹紧，避免指头前伸把元件扫跑
+      - 开关等矮小件：预张 110° 再下降、抬高 15mm，闭合时只做小行程夹紧，避免指头前伸把元件扫跑
     """
     cfg = GRIPPER_CONFIG.get(cls_name, GRIPPER_CONFIG["default"])
     pregrasp_open = int(cfg.get("pregrasp_open", GRIPPER_FULL_OPEN))
     drop_mm = GRASP_DROP_MM if GRASP_DROP_MM is not None else float(cfg.get("grasp_drop_mm", 2.0))
+    # 现场免改代码快速试参（仅对开关类生效）：DOFBOT_SWITCH_PREOPEN / DOFBOT_SWITCH_DROP_MM
+    if cls_name in ("switch1", "switch2"):
+        if os.environ.get("DOFBOT_SWITCH_PREOPEN"):
+            pregrasp_open = int(float(os.environ["DOFBOT_SWITCH_PREOPEN"]))
+        if os.environ.get("DOFBOT_SWITCH_DROP_MM"):
+            drop_mm = float(os.environ["DOFBOT_SWITCH_DROP_MM"])
     base5 = [float(v) for v in target_joints[:5]]
     if any(v < 0 or v > 180 for v in base5):
         print(f"   ❌ IK 关节超出范围：{[round(v, 1) for v in base5]}，跳过")
